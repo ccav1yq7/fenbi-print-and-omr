@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         粉笔打印与涂卡助手
 // @namespace    dati-card-local
-// @version      0.8.11
+// @version      0.8.12
 // @description  粉笔试卷排版打印、行测答题卡识别与批量录入
 // @author       打印模块：Gdz
 // @updateURL    https://raw.githubusercontent.com/ccav1yq7/fenbi-print-and-omr/main/dati-card.user.js
@@ -108,7 +108,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
 
     // 插件版本号：优先从油猴(GM_info)自动读取，书签等环境回退到默认值
-const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.11';
+const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.12';
 
     // ===== 付费墙总开关 =====
     // false = 推广期：全功能免费开放，免卡密免验证（不调后端、不扣次数），全参数可调
@@ -2906,6 +2906,12 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
                     const body = toText(node);
                     return body ? [[number, body]] : [];
                 });
+                // 单题练习会把唯一的材料重新编号为 1，题干仍保留原卷编号。
+                if (/^\/ti\/exam\/exercise\//.test(location.pathname)
+                    && references.size === 1 && materialMap.size === 1 && sections.length === 1
+                    && sections[0][0] === 1 && getMatTabs().length <= 1 && getMatchedMaterials().length === 1) {
+                    sections[0][0] = [...references][0];
+                }
                 const missing = [...references].filter(number => !sections.some(([found]) => found === number));
                 if (missing.length || !sections.length) {
                     throw new Error(missing.length ? '未读取到材料 ' + missing.join('、') + '，请等待材料加载后重试。' : '未读取到材料文字，请确认材料已加载。');
@@ -4726,7 +4732,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
   const updateStatus = assistantSettings.querySelector('#dati-update-status');
   updateLink.href = releaseUrl;
   updateButton.onclick = () => {
-    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.11';
+    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.12';
     updateButton.disabled = true;
     updateLink.hidden = true;
     updateStatus.textContent = '正在检查 GitHub…';
