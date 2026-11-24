@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         粉笔打印与涂卡助手
 // @namespace    dati-card-local
-// @version      0.8.13
+// @version      0.8.14
 // @description  粉笔试卷排版打印、行测答题卡识别与批量录入
 // @author       打印模块：Gdz
 // @updateURL    https://raw.githubusercontent.com/ccav1yq7/fenbi-print-and-omr/main/dati-card.user.js
@@ -2895,7 +2895,9 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
                     const imported = [];
                     const signatures = new Set();
                     try {
-                        for (let index = 0; index < tabs.length; index++) {
+                        // 先从末题的完整材料栏采集，再读取各题题干。
+                        const lastIndex = tabs.length - 1;
+                        for (const index of [lastIndex, ...tabs.slice(0, -1).map((_, i) => i)]) {
                             const tab = getQTabs()[index];
                             const previous = qSignatureOf(getTi());
                             const active = isActive(tab);
@@ -2912,31 +2914,32 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
                             }
                             signatures.add(signature);
                             const prompt = readPrompt(question);
-                            imported.push({ label: '第 ' + (index + 1) + ' 题', prompt, capacity: essayWordLimit(prompt) });
-                            if (getMatTabs().length) {
-                                await collectVisibleMaterials(250);
+                            imported[index] = { label: '第 ' + (index + 1) + ' 题', prompt, capacity: essayWordLimit(prompt) };
+                            if (index !== lastIndex) continue;
+
+                            const materialCount = await waitTabsStable(getMatTabs);
+                            if (materialCount) {
+                                await collectVisibleMaterials();
                                 if (getMatTabs().some((tab, i) => !materialMap.has(materialNumberOf(tab, i)))) {
-                                    throw new Error('材料尚未读取完整，请等待页面加载后重试。');
+                                    throw new Error('末题材料栏尚未读取完整，请等待页面加载后重试。');
                                 }
-                            } else getMatchedMaterials().forEach((material, i) => {
-                                const label = material.parentElement.querySelector('.label-tab');
-                                const number = materialNumberOf(label, i);
-                                if (!materialMap.has(number)) materialMap.set(number, material.cloneNode(true));
-                            });
+                            } else {
+                                getMatchedMaterials().forEach((material, i) => {
+                                    const label = material.parentElement.querySelector('.label-tab');
+                                    materialMap.set(materialNumberOf(label, i), material.cloneNode(true));
+                                });
+                            }
                             if (location.href !== originalUrl || qSignatureOf(getTi()) !== signature) {
                                 throw new Error('读取期间题目已切换，请重新点击答题模式。');
                             }
                         }
                         const sections = [...materialMap].sort(([a], [b]) => a - b)
-                            .map(([id, node]) => ({ label: '材料 ' + id, text: toText(node), id }))
-                            .filter(section => section.text);
-                        const missing = imported.some(({ prompt }) => [...referencedMaterials(prompt)]
-                            .some(id => !sections.some(section => section.id === id)));
-                        if (missing || !sections.length || getQTabs().length !== tabs.length) {
+                            .map(([id, node]) => ({ label: '材料 ' + id, text: toText(node) }));
+                        if (!sections.length || sections.some(section => !section.text) || getQTabs().length !== tabs.length) {
                             throw new Error('套卷题目或材料尚未读取完整，请等待页面加载后重试。');
                         }
                         return {
-                            paper: { title: document.title, sections: sections.map(({ label, text }) => ({ label, text })), questions: imported },
+                            paper: { title: document.title, sections, questions: imported },
                         };
                     } finally {
                         if (location.href === originalUrl) {
