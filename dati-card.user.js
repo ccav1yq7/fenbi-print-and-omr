@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         粉笔打印与涂卡助手
 // @namespace    dati-card-local
-// @version      0.8.12
+// @version      0.8.13
 // @description  粉笔试卷排版打印、行测答题卡识别与批量录入
 // @author       打印模块：Gdz
 // @updateURL    https://raw.githubusercontent.com/ccav1yq7/fenbi-print-and-omr/main/dati-card.user.js
@@ -966,7 +966,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
         try {
             const question = await extractAndBuild(false, '', 0, 0, 0, target, true);
             const url = new URL('https://ccav1yq7.github.io/shenlun-answer-sheet/');
-            if (location.origin === 'https://spa.fenbi.com' && /^\/ti\/exam\/exercise\//.test(location.pathname)) {
+            if (!question.paper && location.origin === 'https://spa.fenbi.com' && /^\/ti\/exam\/exercise\//.test(location.pathname)) {
                 const link = crypto.randomUUID();
                 const source = new URL(location.href);
                 source.hash = '';
@@ -2871,16 +2871,89 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
             };
 
             if (answerMode) {
-                const question = getTi();
-                const stem = question && findShenlunStemContainer(question)?.cloneNode(true);
-                if (!stem) throw new Error('没有找到当前题干，请等题目加载后重试。');
-                stripShenlunAnswerTail(stem);
                 const toText = (root) => {
                     root.querySelectorAll('p, div, li, br').forEach(node => node.after('\n'));
                     return root.textContent.replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
                 };
-                const prompt = toText(stem).split(/\n\s*(?:解析视频|参考答案|答题演示|答案解析)(?:\s|[：:]|$)/)[0].trim();
-                if (!prompt) throw new Error('当前题干为空，请等题目加载后重试。');
+                const readPrompt = (question) => {
+                    const stem = question && findShenlunStemContainer(question)?.cloneNode(true);
+                    if (!stem) throw new Error('没有找到当前题干，请等题目加载后重试。');
+                    stripShenlunAnswerTail(stem);
+                    const prompt = toText(stem).split(/\n\s*(?:解析视频|参考答案|答题演示|答案解析)(?:\s|[：:]|$)/)[0].trim();
+                    if (!prompt) throw new Error('当前题干为空，请等题目加载后重试。');
+                    return prompt;
+                };
+                const isActive = tab => tab?.classList.contains('active') || tab?.getAttribute('aria-selected') === 'true';
+                const originalUrl = location.href;
+                const originalSignature = qSignatureOf(getTi());
+                await waitTabsStable(getQTabs);
+                if (location.href !== originalUrl) throw new Error('读取期间页面已切换，请重新点击答题模式。');
+                const tabs = getQTabs();
+                if (tabs.length > 1) {
+                    const originalIndex = tabs.findIndex(isActive);
+                    const originalMaterial = getMatTabs().findIndex(isActive);
+                    const imported = [];
+                    const signatures = new Set();
+                    try {
+                        for (let index = 0; index < tabs.length; index++) {
+                            const tab = getQTabs()[index];
+                            const previous = qSignatureOf(getTi());
+                            const active = isActive(tab);
+                            updatePrintProgress(reservedWin, '正在导入申论套卷', '题目 ' + (index + 1) + ' / ' + tabs.length);
+                            if (!active && tab) click(tab);
+                            if (!tab || !(await waitQReady(previous, !active)) || location.href !== originalUrl) {
+                                throw new Error('未读取到第 ' + (index + 1) + ' 题，请等待套卷加载后重试。');
+                            }
+                            const question = getTi();
+                            const signature = qSignatureOf(question);
+                            const number = question.querySelector('.title-index')?.textContent.match(/\d+/)?.[0];
+                            if (signatures.has(signature) || (number && Number(number) !== index + 1)) {
+                                throw new Error('题目切换尚未完成，请重新导入套卷。');
+                            }
+                            signatures.add(signature);
+                            const prompt = readPrompt(question);
+                            imported.push({ label: '第 ' + (index + 1) + ' 题', prompt, capacity: essayWordLimit(prompt) });
+                            if (getMatTabs().length) {
+                                await collectVisibleMaterials(250);
+                                if (getMatTabs().some((tab, i) => !materialMap.has(materialNumberOf(tab, i)))) {
+                                    throw new Error('材料尚未读取完整，请等待页面加载后重试。');
+                                }
+                            } else getMatchedMaterials().forEach((material, i) => {
+                                const label = material.parentElement.querySelector('.label-tab');
+                                const number = materialNumberOf(label, i);
+                                if (!materialMap.has(number)) materialMap.set(number, material.cloneNode(true));
+                            });
+                            if (location.href !== originalUrl || qSignatureOf(getTi()) !== signature) {
+                                throw new Error('读取期间题目已切换，请重新点击答题模式。');
+                            }
+                        }
+                        const sections = [...materialMap].sort(([a], [b]) => a - b)
+                            .map(([id, node]) => ({ label: '材料 ' + id, text: toText(node), id }))
+                            .filter(section => section.text);
+                        const missing = imported.some(({ prompt }) => [...referencedMaterials(prompt)]
+                            .some(id => !sections.some(section => section.id === id)));
+                        if (missing || !sections.length || getQTabs().length !== tabs.length) {
+                            throw new Error('套卷题目或材料尚未读取完整，请等待页面加载后重试。');
+                        }
+                        return {
+                            paper: { title: document.title, sections: sections.map(({ label, text }) => ({ label, text })), questions: imported },
+                        };
+                    } finally {
+                        if (location.href === originalUrl) {
+                            const tab = getQTabs()[originalIndex];
+                            if (tab && !isActive(tab)) {
+                                const previous = qSignatureOf(getTi());
+                                click(tab);
+                                await waitQReady(previous);
+                            }
+                            const material = getMatTabs()[originalMaterial];
+                            if (material && !isActive(material) && qSignatureOf(getTi()) === originalSignature) click(material);
+                        }
+                    }
+                }
+
+                const question = getTi();
+                const prompt = readPrompt(question);
                 const signature = qSignatureOf(question);
                 const sourceUrl = location.href;
                 const activeMaterial = getMatTabs().findIndex(tab => tab.classList.contains('active') || tab.getAttribute('aria-selected') === 'true');
