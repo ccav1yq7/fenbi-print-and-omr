@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         粉笔打印与涂卡助手
 // @namespace    dati-card-local
-// @version      0.8.14
+// @version      0.8.16
 // @description  粉笔试卷排版打印、行测答题卡识别与批量录入
 // @author       打印模块：Gdz
 // @updateURL    https://raw.githubusercontent.com/ccav1yq7/fenbi-print-and-omr/main/dati-card.user.js
@@ -3994,7 +3994,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
                 let isFigureQuestion = false;
 
                 const optionContentOf = (opt) => {
-                    if (!isLocalQuestion) return opt.querySelector('.choice-radio-label') || opt;
+                    if (!isLocalQuestion) return opt.querySelector('.choice-radio-label, .choice-checkbox-label') || opt;
                     const directChildren = Array.from(opt.children || []);
                     return directChildren.find(node => node.classList && node.classList.contains('options-material'))
                         || directChildren.find(node => node.tagName === 'P' && !(node.classList && node.classList.contains('fb-radioInput')))
@@ -4007,7 +4007,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
                     && (() => {
                         const labels = Array.from(optElements, opt => {
                             const clone = optionContentOf(opt).cloneNode(true);
-                            clone.querySelectorAll('.input-radio, .fb-radioInput, .fb-label, input, button, i').forEach(node => node.remove());
+                            clone.querySelectorAll('.input-radio, .input-checkbox, .fb-radioInput, .fb-label, input, button, i').forEach(node => node.remove());
                             if (clone.querySelector('img, svg')) return '';
                             return (clone.textContent || '').replace(/[\s.、:：]/g, '');
                         });
@@ -4022,7 +4022,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
                     optElements.forEach(opt => {
                         let labelNode = optionContentOf(opt);
                         let cloneLabel = labelNode.cloneNode(true);
-                        cloneLabel.querySelectorAll('.input-radio, .fb-radioInput, .fb-label, input, button, i').forEach(e => e.remove());
+                        cloneLabel.querySelectorAll('.input-radio, .input-checkbox, .fb-radioInput, .fb-label, input, button, i').forEach(e => e.remove());
 
                         let pureText = cloneLabel.innerText.replace(/\s+/g, '');
                         // 选项里可能夹着箭头、公式等小图；只要仍有实际文字，就不能当作纯图片选项。
@@ -4072,12 +4072,12 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
                     optsHtml += '<div class="' + containerClass + '">';
 
                     optElements.forEach((opt, optIndex) => {
-                        let letterNode = isLocalQuestion ? opt.querySelector('.fb-radioInput span') : opt.querySelector('.input-radio');
-                        let letter = letterNode ? letterNode.innerText.trim() : String.fromCharCode(65 + optIndex);
+                        let letterNode = isLocalQuestion ? opt.querySelector('.fb-radioInput span') : opt.querySelector('.input-radio, .input-checkbox');
+                        let letter = letterNode?.innerText.trim() || String.fromCharCode(65 + optIndex);
 
                         let labelNode = optionContentOf(opt);
                         let cloneLabel = labelNode.cloneNode(true);
-                        cloneLabel.querySelectorAll('.input-radio, .fb-radioInput, .fb-label, input, button, i').forEach(e => e.remove());
+                        cloneLabel.querySelectorAll('.input-radio, .input-checkbox, .fb-radioInput, .fb-label, input, button, i').forEach(e => e.remove());
 
                         let textHtml = cloneLabel.innerHTML.trim();
                         let pt = cloneLabel.innerText.replace(/\s+/g, '');
@@ -4594,7 +4594,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
     };
   }
 
-  function recognize({ data, width, height }, corners) {
+  function recognize({ data, width, height }, corners, questionTypes = []) {
     const edges = corners.map(([x, y], i) => {
       const [nx, ny] = corners[(i + 1) % 4];
       return [nx - x, ny - y];
@@ -4605,7 +4605,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
     })) throw new Error('请按左上 → 右上 → 右下 → 左下重新标定蓝框。');
 
     const project = projection(corners);
-    return rows.flatMap(y => columns.map(x => {
+    return rows.flatMap((y, row) => columns.map((x, col) => {
       const samples = Array.from(letters, (letter, option) => {
         const centerY = y + option * 30.7;
         let best = { score: 0, shiftX: 0, shiftY: 0 };
@@ -4633,6 +4633,18 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
           point: project((x + best.shiftX - 107) / 1044, (centerY + best.shiftY - 582) / 1170) };
       });
       const [first, second] = [...samples].sort((a, b) => b.score - a.score);
+      const type = questionTypes[row * 20 + col];
+      if (type === 'multi') {
+        const answer = samples.filter(sample => sample.score >= 0.30).map(sample => sample.letter).join('');
+        if (first.score < 0.23) return { answer: '', state: '空白', samples };
+        if (answer.length < 2 || samples.some(sample => sample.score >= 0.23 && sample.score < 0.30)) {
+          return { answer: '', state: '待核对', samples };
+        }
+        return { answer, state: '已识别', samples };
+      }
+      if (type === 'judge' && !'AB'.includes(first.letter) && first.score >= 0.23) {
+        return { answer: '', state: '待核对', samples };
+      }
       // Local search also finds printed letters: weak, similar scores
       // across options are blank printing rather than a pencil selection.
       if (first.score < 0.12 || (first.score < 0.26 && first.score - second.score < 0.10)) {
@@ -4655,7 +4667,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
   const fenbiExerciseRules = {
     row: '.exercise-main app-tis app-ti',
     number: '.title-index',
-    option: 'app-choice-radio label.choice-radio-label',
+    option: 'label.choice-radio-label, label.choice-checkbox-label',
     selected: ':checked',
     radio: true
   };
@@ -4664,31 +4676,35 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
     return element.getClientRects().length > 0 && getComputedStyle(element).visibility === 'visible';
   }
 
-  function collect(rules, count) {
+  function collect(rules, count, root = document, includeHidden = false) {
     const mapped = new Map();
-    for (const row of document.querySelectorAll(rules.row)) {
-      if (!visible(row)) continue;
+    for (const row of root.querySelectorAll(rules.row)) {
+      if (!includeHidden && !visible(row)) continue;
       const label = row.dataset.questionNumber ?? row.querySelector(rules.number)?.textContent.trim();
       const number = Number(label?.match(/^(?:第\s*)?(\d{1,3})\s*(?:题|[.、．:：])?$/)?.[1]);
       if (!number) continue;
       const choices = new Map();
       for (const option of row.querySelectorAll(rules.option)) {
-        if (!visible(option)) continue;
-        const radio = rules.radio ? option.querySelector('input.option-radio[type="radio"]') : null;
-        if (rules.radio && !radio) continue;
+        if (!includeHidden && !visible(option)) continue;
+        const input = rules.radio ? option.querySelector('input.option-radio[type="radio"], input.option-checkbox[type="checkbox"]') : null;
+        if (rules.radio && !input) continue;
+        const marker = option.querySelector('.input-radio, .input-checkbox');
         const text = rules.radio
-          ? option.querySelector('.input-radio')?.textContent.trim() ?? ''
+          ? marker?.classList.contains('true') ? 'A'
+            : marker?.classList.contains('false') ? 'B' : marker?.textContent.trim() ?? ''
           : option.dataset.option ?? option.textContent.trim();
         const match = text.match(/^([A-D])(?=$|[\s.．、:：)）])/);
         if (!match) continue;
         if (choices.has(match[1])) throw new Error('第 ' + number + ' 题选项重复，请检查定位规则。');
-        choices.set(match[1], radio ?? option);
+        choices.set(match[1], input ?? option);
       }
-      if (choices.size !== 4 || mapped.has(number)) {
-        throw new Error('第 ' + number + ' 题无法唯一定位四个选项，请检查定位规则。');
+      const expected = rules.radio && row.querySelector('app-choice-true-false') ? 'AB' : 'ABCD';
+      if ([...expected].some(letter => !choices.has(letter)) || choices.size !== expected.length || mapped.has(number)) {
+        throw new Error('第 ' + number + ' 题无法唯一定位选项，请检查定位规则。');
       }
       mapped.set(number, choices);
     }
+    count ??= mapped.size;
     if (mapped.size !== count || Array.from({ length: count }, (_, i) => i + 1).some(n => !mapped.has(n))) {
       throw new Error('页面匹配到 ' + mapped.size + ' 题。请确认在作答页、题量正确，并检查定位规则。');
     }
@@ -4698,6 +4714,41 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
   function isSelected(option, selector) {
     return option.matches(selector) || Boolean(option.querySelector(selector));
   }
+
+  function readPaperLayout(root, includeHidden = false) {
+    const questions = collect(fenbiExerciseRules, undefined, root, includeHidden);
+    if (!questions.size || questions.size > 140) throw new Error('试卷须包含 1–140 道可识别的选择题。');
+    const types = Array.from({ length: questions.size }, (_, i) => {
+      const choices = questions.get(i + 1);
+      if (choices.size === 2) return 'judge';
+      const inputs = [...choices.values()];
+      if (inputs.every(input => input.type === 'checkbox')) return 'multi';
+      if (inputs.every(input => input.type === 'radio')) return 'single';
+      throw new Error('无法确认第 ' + (i + 1) + ' 题的题型。');
+    });
+    const sections = [...root.querySelectorAll('.exercise-main app-tis .chapter-name')].map(node => {
+      const count = node.querySelector('.chapter-num');
+      const title = node.textContent.replace(count?.textContent || '', '').trim();
+      return [title, Number(count?.textContent.match(/\d+/)?.[0])];
+    });
+    const complete = sections.length && sections.every(([title, count]) => title && count > 0);
+    if (complete && sections.reduce((sum, [, count]) => sum + count, 0) !== types.length) {
+      throw new Error('已加载题量与试卷板块题量不一致，请等待试卷完整显示。');
+    }
+    return { types, sections: complete ? sections : null };
+  }
+
+  const guangdongSections = [
+    ['政治理论', 10], ['常识判断', 5], ['言语理解与表达', 15], ['数量关系', 15],
+    ['判断推理', 20], ['科学推理', 5], ['资料分析', 20]
+  ];
+  const guangdongCount = guangdongSections.reduce((total, [, length]) => total + length, 0);
+  const guangdongLayout = {
+    types: Array.from({ length: guangdongCount }, (_, i) => i < 4 ? 'judge'
+      : i === 8 || i === 9 ? 'multi' : 'single'),
+    sections: guangdongSections
+  };
+  const multiOptions = ['AB', 'AC', 'AD', 'BC', 'BD', 'CD', 'ABC', 'ABD', 'ACD', 'BCD', 'ABCD'];
 
   // 2027国考极致模考6套卷，解析合集答案表。
   const extremeMockSections = [
@@ -4718,14 +4769,16 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
     const compact = text.replace(/[\s,，、;；]+/g, '');
     if (/^[A-D]{1,140}$/.test(compact)) return [...compact];
     const answers = [];
-    const pattern = /(?:^|[\s,，、;；])(?:第\s*)?(\d{1,3})\s*(?:题\s*)?[.、:=：,]?\s*([A-D])(?=$|[\s,，、;；])/g;
+    const pattern = /(?:^|[\s,，、;；])(?:第\s*)?(\d{1,3})\s*(?:题\s*)?[.、:=：,]?\s*([A-D]{1,4})(?=$|[\s,，、;；])/g;
     if (text.replace(pattern, '').replace(/[\s,，、;；]+/g, '')) {
       throw new Error('标准答案含有无法读取的文字或选项。');
     }
     for (const match of text.matchAll(pattern)) {
       const number = Number(match[1]);
       if (number < 1 || number > 140 || answers[number - 1]) throw new Error('答案题号超出范围或重复。');
-      answers[number - 1] = match[2];
+      const answer = [...match[2]].sort().join('');
+      if (new Set(answer).size !== answer.length) throw new Error('第 ' + number + ' 题有重复选项。');
+      answers[number - 1] = answer;
     }
     if (!answers.length || Array.from(answers).some(answer => !answer)) {
       throw new Error('标准答案须从第 1 题连续编号，或粘贴完整的 A–D 序列。');
@@ -4759,7 +4812,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { recognize, findCorners, collect, isSelected, fenbiExerciseRules, parseAnswerKey, gradeAnswers, builtInAnswerSets, buildGradeReport };
+    module.exports = { recognize, findCorners, collect, isSelected, fenbiExerciseRules, parseAnswerKey, gradeAnswers, builtInAnswerSets, buildGradeReport, guangdongLayout, readPaperLayout };
     return;
   }
 
@@ -4964,6 +5017,10 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
       </style>
       <section aria-label="涂卡录入">
         <label>使用方式 <select id="scan-mode"><option value="fenbi">粉笔录入</option><option value="local">本地对答案</option></select></label>
+        <label>试卷版式 <select id="paper-format"><option value="auto">自动识别</option><option value="">通用单选</option><option value="guangdong">广东省考（2026 样卷）</option></select></label>
+        <label>导入粉笔试卷 HTML <input id="paper-file" type="file" accept=".html,.htm,text/html"></label>
+        <button id="use-live-paper" type="button" hidden>使用当前粉笔试卷</button>
+        <p id="paper-layout" role="status"></p>
         <div id="local-grade" hidden>
           <label>内置试卷 <select id="built-in-set"><option value="">选择极致模考卷号</option></select></label>
           <details id="custom-answer"><summary>其他试卷</summary>
@@ -5016,7 +5073,8 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
     const defaultRules = Object.values(isFenbiExercise ? fenbiExerciseRules : presets).slice(0, 4).join('\n');
     const legacyRules = Object.values(presets).join('\n');
     const savedRules = GM_getValue(pathKey, defaultRules);
-    get('rules').value = isFenbiExercise && savedRules === legacyRules ? defaultRules : savedRules;
+    const oldFenbiRules = defaultRules.replace(fenbiExerciseRules.option, 'app-choice-radio label.choice-radio-label');
+    get('rules').value = isFenbiExercise && [legacyRules, oldFenbiRules].includes(savedRules) ? defaultRules : savedRules;
     let base, results = [], corners = null, pending = null, busy = false;
     let generation = 0;
     let answerSets = [];
@@ -5048,20 +5106,96 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
       if (!set) return;
       builtInSelect.value = '';
       get('answer-key').value = set.answers;
-      get('count').value = parseAnswerKey(set.answers).length;
+      if (!activeLayout) get('count').value = parseAnswerKey(set.answers).length;
       clearGrade();
       if (results.length) render();
     }
 
+    let importedLayout = null;
+    let activeLayout = null;
+
+    function refreshLayout() {
+      const format = get('paper-format').value;
+      activeLayout = null;
+      get('count').readOnly = false;
+      get('paper-layout').textContent = '';
+      get('use-live-paper').hidden = !isFenbiExercise || !importedLayout;
+      let source;
+      if (format === 'guangdong') {
+        activeLayout = guangdongLayout;
+        source = '广东样卷预设';
+      } else if (format === 'auto' && importedLayout) {
+        activeLayout = importedLayout;
+        source = '已导入试卷';
+      } else if (format === 'auto' && isFenbiExercise &&
+        document.querySelector(fenbiExerciseRules.row)) {
+        activeLayout = readPaperLayout(document);
+        source = '当前粉笔试卷';
+      }
+      if (activeLayout) {
+        const { types } = activeLayout;
+        get('count').value = types.length;
+        if (!selectedBuiltIn() && !get('answer-key').value.trim()) get('custom-answer').open = true;
+        get('count').readOnly = true;
+        get('paper-layout').textContent = source + ' · ' + types.length + ' 题 · 判断 ' +
+          types.filter(type => type === 'judge').length + ' · 多选 ' +
+          types.filter(type => type === 'multi').length;
+      } else {
+        get('paper-layout').textContent = format === 'auto'
+          ? '尚未读取试卷题型。可导入粉笔试卷 HTML，或选择通用单选、广东样卷预设。'
+          : '按单选题扫描。';
+      }
+    }
+
+    function applyLayout() {
+      clearGrade();
+      if (base && !pending) {
+        scan();
+      } else {
+        try { refreshLayout(); }
+        catch (error) { status(error.message); }
+      }
+    }
+
+    get('paper-format').onchange = () => {
+      builtInSelect.value = '';
+      get('count').value = countPreference.value;
+      applyLayout();
+    };
+    get('use-live-paper').onclick = () => {
+      importedLayout = null;
+      get('paper-format').value = 'auto';
+      builtInSelect.value = '';
+      applyLayout();
+    };
+    get('paper-file').onchange = async () => {
+      const input = get('paper-file');
+      const file = input.files[0];
+      if (!file) return;
+      try {
+        const html = await file.text();
+        if (input.files[0] !== file) return;
+        const template = document.createElement('template');
+        template.innerHTML = html;
+        importedLayout = readPaperLayout(template.content, true);
+        get('paper-format').value = 'auto';
+        builtInSelect.value = '';
+        applyLayout();
+      } catch (error) {
+        status('试卷读取失败。' + error.message);
+      } finally {
+        if (input.files[0] === file) input.value = '';
+      }
+    };
     get('scan-mode').onchange = showMode;
     builtInSelect.onchange = () => {
       const set = selectedBuiltIn();
       if (set) {
+        get('paper-format').value = '';
         get('count').value = parseAnswerKey(set.answers).length;
         get('custom-answer').open = false;
       }
-      clearGrade();
-      if (results.length) render();
+      applyLayout();
     };
     get('answer-key').oninput = () => {
       builtInSelect.value = '';
@@ -5123,10 +5257,10 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
           if (detailedReport) {
             const options = reportElement('div', '', 'report-options');
             for (const letter of letters) {
-              const option = reportElement('span', letter + (letter === question.correct ? ' ✓' :
-                letter === question.answer ? ' ×' : ''));
-              if (letter === question.correct) option.dataset.correct = '';
-              else if (letter === question.answer) option.dataset.wrong = '';
+              const option = reportElement('span', letter + (question.correct.includes(letter) ? ' ✓' :
+                question.answer.includes(letter) ? ' ×' : ''));
+              if (question.correct.includes(letter)) option.dataset.correct = '';
+              else if (question.answer.includes(letter)) option.dataset.wrong = '';
               options.append(option);
             }
             item.append(options);
@@ -5186,9 +5320,15 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
         if (!value.trim()) throw new Error('请先选择内置试卷，或在「其他试卷」填写标准答案。');
         const answers = parseAnswerKey(value);
         if (answers.length !== count()) throw new Error('标准答案有 ' + answers.length + ' 题，试卷题量为 ' + count() + '。');
+        activeLayout?.types.forEach((type, i) => {
+          const answer = answers[i];
+          const valid = type === 'judge' ? /^[AB]$/.test(answer)
+            : type === 'multi' ? multiOptions.includes(answer) : answer.length === 1;
+          if (!valid) throw new Error('第 ' + (i + 1) + ' 题的标准答案与题型不符。');
+        });
         clearGrade();
         const graded = gradeAnswers(results, answers);
-        const sections = set ? extremeMockSections : [['全部题目', answers.length]];
+        const sections = set ? extremeMockSections : activeLayout?.sections ?? [['全部题目', answers.length]];
         const report = buildGradeReport(graded, results, sections);
         const output = get('grade-results');
         output.textContent = (report.counts['待核对'] ? '暂计得分 ' : '得分 ') + scoreText(report.rate) +
@@ -5232,9 +5372,9 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
       if (pending) return;
       results.forEach(({ answer, state, samples }) => {
         for (const sample of samples) {
-          if (sample.letter !== answer && !(state === '待核对' && sample.score >= 0.12)) continue;
+          if (!answer.includes(sample.letter) && !(state === '待核对' && sample.score >= 0.12)) continue;
           const [u, v] = sample.point;
-          ctx.strokeStyle = sample.letter === answer ? '#07804f' : '#e65e28';
+          ctx.strokeStyle = answer.includes(sample.letter) ? '#07804f' : '#e65e28';
           ctx.lineWidth = 2;
           ctx.strokeRect(u * canvas.width - 13, v * canvas.height - 8, 26, 16);
         }
@@ -5257,7 +5397,10 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
         label.append(String(i + 1));
         const select = document.createElement('select');
         select.setAttribute('aria-label', '第 ' + (i + 1) + ' 题');
-        for (const value of ['', ...letters]) select.add(new Option(value || '—', value));
+        const type = activeLayout?.types[i];
+        const options = type === 'judge' ? ['A', 'B']
+          : type === 'multi' ? [...letters, ...multiOptions] : letters;
+        for (const value of ['', ...options]) select.add(new Option(value || '—', value));
         select.value = result.answer;
         select.addEventListener('change', () => {
           result.answer = select.value;
@@ -5278,9 +5421,13 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
       clearGrade();
       results = [];
       try {
+        refreshLayout();
         count();
+        if (get('paper-format').value === 'auto' && !activeLayout) {
+          throw new Error('请先加载完整试卷、导入试卷 HTML，或选择手动版式。');
+        }
         if (!corners) throw new Error('未找到完整蓝框。请点击「标定答题区」，按顺序标出蓝框四角。');
-        results = recognize(base, corners);
+        results = recognize(base, corners, activeLayout?.types);
         status('核对橙色定位点和待核对题。定位点应位于选择题区蓝框四角。');
       } catch (error) {
         status(error.message);
@@ -5382,7 +5529,20 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
         if (/\/(solution|report|analysis)(\/|$)/.test(location.pathname)) throw new Error('请切换到正式作答页面。');
         document.createElement('div').matches(rules.selected);
         const ready = results.slice(0, size).flatMap((r, i) => r.answer ? [[i + 1, r.answer]] : []);
-        collect(rules, size);
+        if (activeLayout && rules === fenbiExerciseRules) {
+          const liveLayout = readPaperLayout(document);
+          if (liveLayout.types.join() !== activeLayout.types.join()) {
+            throw new Error('当前网页题型与扫描所用试卷不一致，请选择对应试卷后重新扫描。');
+          }
+        }
+        const mapped = collect(rules, size);
+        for (const [number, answer] of ready.slice(0, limit || Infinity)) {
+          const choices = mapped.get(number);
+          if ([...answer].some(letter => !choices.has(letter)) ||
+            (answer.length > 1 && [...choices.values()].some(choice => choice.type !== 'checkbox'))) {
+            throw new Error('第 ' + number + ' 题的答题卡选项与网页题型不符。');
+          }
+        }
         GM_setValue(pathKey, get('rules').value);
         if (!limit) {
           status('已定位全部 ' + size + ' 题和相应选项。可试填，确认网页选中状态。');
@@ -5395,8 +5555,12 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
         for (const [number, answer] of plan) {
           currentNumber = number;
           if (location.href !== url) throw new Error('网页地址已变化。');
-          const choice = collect(rules, size).get(number).get(answer);
-          if (!isSelected(choice, rules.selected)) {
+          const choices = collect(rules, size).get(number);
+          for (const [letter, original] of choices) {
+            const selected = answer.includes(letter);
+            if (!selected && original.type !== 'checkbox') continue;
+            const choice = collect(rules, size).get(number).get(letter);
+            if (isSelected(choice, rules.selected) === selected) continue;
             if (choice.matches(':disabled, [aria-disabled="true"]') ||
               choice.closest('a, [type="submit"], [aria-disabled="true"]') ||
               (choice.closest('button')?.form && choice.closest('button').type === 'submit')) {
@@ -5404,17 +5568,22 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
             }
             choice.click();
             clicked++;
-            let selected = false;
+            let matched = false;
             for (let attempt = 0; attempt < 12; attempt++) {
               await new Promise(resolve => setTimeout(resolve, 125));
               if (location.href !== url) throw new Error('网页地址已变化。');
-              if (isSelected(collect(rules, size).get(number).get(answer), rules.selected)) {
-                selected = true;
+              const updated = collect(rules, size).get(number).get(letter);
+              if (isSelected(updated, rules.selected) === selected) {
+                matched = true;
                 break;
               }
             }
-            if (!selected) throw new Error('未检测到选中状态，请在网页检查该题和定位规则。');
+            if (!matched) throw new Error('未检测到预期选中状态，请在网页检查该题和定位规则。');
           }
+          const updated = collect(rules, size).get(number);
+          const actual = [...updated].filter(([, choice]) => isSelected(choice, rules.selected))
+            .map(([letter]) => letter).sort().join('');
+          if (actual !== answer) throw new Error('网页选中选项与答题卡不一致。');
           verified++;
           status('已核验 ' + verified + ' / ' + plan.length + ' 题。');
         }
@@ -5432,6 +5601,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
     get('fill').onclick = () => importAnswers(Infinity);
     panel.append(host);
     showMode();
+    applyLayout();
     selectView(true);
   }
 
