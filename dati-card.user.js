@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         粉笔打印与涂卡助手
 // @namespace    dati-card-local
-// @version      0.8.19
+// @version      0.8.20
 // @description  粉笔试卷排版打印、行测答题卡识别与批量录入
 // @author       打印模块：Gdz
 // @updateURL    https://raw.githubusercontent.com/ccav1yq7/fenbi-print-and-omr/main/dati-card.user.js
@@ -108,7 +108,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
 
     // 插件版本号：优先从油猴(GM_info)自动读取，书签等环境回退到默认值
-const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.19';
+const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.20';
 
     // ===== 付费墙总开关 =====
     // false = 推广期：全功能免费开放，免卡密免验证（不调后端、不扣次数），全参数可调
@@ -951,12 +951,32 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
           .opt b{font-size:9pt;width:15pt;line-height:14pt}
           .stats{margin-top:7pt;padding:5pt 0;border:1px solid var(--line);border-radius:5pt}
         }
+        @media print{
+          .dense{font:10.5pt/1.32 "Songti SC",serif}
+          .dense :is(section,aside){margin:0 0 5pt;padding:4pt 0 0}
+          .dense p{margin:0}.dense aside strong{display:inline;margin:0}
+          .dense aside img:not([flag=tex]){max-height:62mm;max-width:100%;margin:3pt auto}
+          .dense aside .pair{display:flex;align-items:center;gap:2%;margin:3pt 0}
+          .dense aside .pair img{width:49%;height:auto;margin:0}
+          .dense section img:not([flag=tex]){max-height:31mm;margin:2pt auto}
+          .dense .top{float:left;margin:0 5pt 0 0;line-height:1.25}
+          .dense .top :is(span,strong){display:none}
+          .dense .stats .bad::after{content:" ×"}
+          .dense .grid{clear:both;gap:1pt 8pt;margin:3pt 0}
+          .dense .short{grid-template-columns:repeat(4,1fr)}
+          .dense .opt{gap:4pt}.dense .opt b{width:auto;border:0;line-height:1.2}
+          .dense .opt b:after{content:"."}
+          .dense .stats{display:flex;justify-content:space-between;padding:1pt 0;border:0;background:none;margin:3pt 0 0}
+          .dense .stats div{display:flex;flex-direction:row-reverse;align-items:baseline;gap:4pt;border:0}
+          .dense .stats span{font-size:8.5pt}.dense .stats b{font-size:9pt}
+          .dense .group{break-inside:avoid}
+        }
         </style><nav><header><strong>复盘打印</strong><select aria-label="打印范围"><option>全部题目</option><option>仅错题</option><option>用时超过90秒</option></select>
-        <label><input type=checkbox checked>首页汇总</label><label><input type=checkbox checked>逐题数据</label>
+        <label><input type=checkbox>首页汇总</label><label><input type=checkbox checked>逐题数据</label><label><input type=checkbox checked>省纸排版</label>
         <div></div><button>打印 / 保存 PDF</button></header></nav><main></main>`);
         doc.close();
         const main = doc.querySelector('main');
-        const [summary,stats] = doc.querySelectorAll('input');
+        const [summary,stats,dense] = doc.querySelectorAll('input');
         const range = doc.querySelector('select'), print = doc.querySelector('button'), note = doc.querySelector('nav div');
         const meta=completionInfo();
         const bar=doc.createElement('footer');
@@ -1009,6 +1029,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
         }
         function draw() {
             main.replaceChildren();
+            main.classList.toggle("dense",dense.checked);
             const list = rows.filter(r => {
                 if (range.selectedIndex===1) return wrong(r);
                 const t = r.time.replace(':','分');
@@ -1032,16 +1053,36 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
                     if(wrong(r)){cells[2].className='bad';cells[2].append(' ×');}
                 });
             }
-            let last;
+            let last, group=main;
             for (const r of list) {
-                let parent=main;
+                let parent=group;
                 if (r.mat && last!==r.mat) {
-                    parent=add(main,'div','','lead');
+                    group=add(main,'div','','group');
+                    parent=add(group,'div','','lead');
                     last=r.mat;
                     const box=add(parent,'aside');
                     add(box,'strong','【材料】');
                     const parts = [...last.querySelectorAll('.material-content')];
-                    (parts.length ? parts : [last]).forEach(part=>copy(part,box));
+                    if (!parts.length) parts.push(...last.querySelectorAll('.material'));
+                    const seen=new Set();
+                    for (const part of (parts.length ? parts : [last])) {
+                        if (parts.some(other=>other!==part && part.contains(other))) continue;
+                        const signature=compact(part)+'|'+[...part.querySelectorAll('img')].map(i=>i.currentSrc||i.src||i.dataset.src).join('|');
+                        if (seen.has(signature)) continue;
+                        seen.add(signature);
+                        copy(part,box);
+                    }
+                    const charts=[...box.querySelectorAll('img:not([flag=tex])')];
+                    if(dense.checked && charts.length===2 && charts.every(i=>!i.closest('table'))){
+                        const between=doc.createRange();
+                        between.setStartAfter(charts[0]); between.setEndBefore(charts[1]);
+                        if(!between.toString().trim()){
+                            const pair=doc.createElement('div');
+                            pair.className='pair';
+                            charts[0].before(pair);
+                            pair.append(...charts);
+                        }
+                    }
                 }
                 const section=add(parent,'section');
                 const top=add(section,'div','','top');
@@ -1053,6 +1094,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
                 }
                 copy(r.stem,add(section,'div'));
                 const grid=add(section,'div','','grid');
+                if(r.opts.every(o=>compact(o).length<=10 && !o.querySelector('img'))) grid.classList.add('short');
                 if(r.opts.some(o=>compact(o).length>20)) grid.style.gridTemplateColumns='1fr';
                 r.opts.forEach((o,i)=>{
                     const letter='ABCDEFGH'[i];
@@ -5166,7 +5208,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
   const updateStatus = assistantSettings.querySelector('#dati-update-status');
   updateLink.href = releaseUrl;
   updateButton.onclick = () => {
-    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.19';
+    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.20';
     updateButton.disabled = true;
     updateLink.hidden = true;
     updateStatus.textContent = '正在检查 GitHub…';
