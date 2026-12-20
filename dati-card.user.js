@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         粉笔打印与涂卡助手
 // @namespace    dati-card-local
-// @version      0.8.21
+// @version      0.8.22
 // @description  粉笔试卷排版打印、行测答题卡识别与批量录入
 // @author       打印模块：Gdz
 // @updateURL    https://raw.githubusercontent.com/ccav1yq7/fenbi-print-and-omr/main/dati-card.user.js
@@ -108,7 +108,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
 
     // 插件版本号：优先从油猴(GM_info)自动读取，书签等环境回退到默认值
-const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.21';
+const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.22';
 
     // ===== 付费墙总开关 =====
     // false = 推广期：全功能免费开放，免卡密免验证（不调后端、不扣次数），全参数可调
@@ -997,8 +997,8 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
             const label=timeInput.value && timeInput.value===meta.time ? meta.label : '完成时间';
             bar.querySelector('span').textContent=label;
             nameOut.textContent=title;
-            timeOut.textContent=label+'　'+(timeInput.value.replace('T',' ') || '未获取');
-            pageStyle.textContent='@page { @top-left {content:'+cssString(title)+';font:600 9pt system-ui;color:#244a88;width:60%;text-align:left} @top-right {content:'+cssString(timeOut.textContent)+';font:9pt system-ui;color:#475971;text-align:right} }';
+            timeOut.textContent=timeInput.value ? label+'　'+timeInput.value.replace('T',' ') : '________ 年 ____ 月 ____ 日　 第 ____ 套';
+            pageStyle.textContent='@page { @top-left {content:'+cssString(title)+';font:600 9pt system-ui;color:#244a88;width:52%;text-align:left} @top-right {content:'+cssString(timeOut.textContent)+';font:9pt system-ui;color:#475971;text-align:right} }';
             const margins=pageStyle.sheet.cssRules[0]?.cssRules?.length;
             pageStyle.textContent+=margins?'@media print{h1{display:none}}':'@media print{footer{display:flex}footer output{display:block}footer label,h1{display:none}}';
             doc.title=getPrintFileName([timeInput.value.replace('T',' ').replace(':','-'),title,'复盘'].filter(Boolean).join(' · '));
@@ -5212,7 +5212,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
   const updateStatus = assistantSettings.querySelector('#dati-update-status');
   updateLink.href = releaseUrl;
   updateButton.onclick = () => {
-    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.21';
+    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.22';
     updateButton.disabled = true;
     updateLink.hidden = true;
     updateStatus.textContent = '正在检查 GitHub…';
