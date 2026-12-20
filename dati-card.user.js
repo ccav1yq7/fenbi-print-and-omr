@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         粉笔打印与涂卡助手
 // @namespace    dati-card-local
-// @version      0.8.16
+// @version      0.8.17
 // @description  粉笔试卷排版打印、行测答题卡识别与批量录入
 // @author       打印模块：Gdz
 // @updateURL    https://raw.githubusercontent.com/ccav1yq7/fenbi-print-and-omr/main/dati-card.user.js
@@ -108,7 +108,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
 
     // 插件版本号：优先从油猴(GM_info)自动读取，书签等环境回退到默认值
-const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.12';
+const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.17';
 
     // ===== 付费墙总开关 =====
     // false = 推广期：全功能免费开放，免卡密免验证（不调后端、不扣次数），全参数可调
@@ -328,6 +328,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
         </div>
         <div class="tm-count-line">${PAY_WALL ? '剩余打印次数：<span class="tm-count" id="tm-left-count">--</span> <span class="tm-pro-badge" id="tm-pro-badge" style="display:none;"></span>' : '<span class="tm-pro-badge pro">全功能免费开放</span>'}</div>
         <button id="tm-btn" class="tm-btn">提取试卷并打印</button>
+        <button type="button" id="tm-review" class="tm-btn" style="margin-top:8px">解析页 · 打印复盘卷</button>
         <button type="button" id="dati-answer-mode" class="tm-link-btn" style="margin-top:8px" hidden>答题模式</button>
 
         ${PAY_WALL ? `<!-- 卡密（始终显示，不随高级设置折叠） -->
@@ -785,6 +786,168 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
         });
     }
 
+    // 复盘只读取已渲染的解析，按每道题自己的统计栏取值。
+    function printReview() {
+        const compact = node => (node?.textContent || '').replace(/\s/g, '');
+        const labels = [...document.querySelectorAll('body *')].filter(n =>
+            (!n.children.length || ![...n.children].some(c=>compact(c))) && compact(n).replace(/[：:]$/,'') === '正确答案' && !n.closest('#tm-panel'));
+        const rows = [];
+        const materials = [...document.querySelectorAll('app-materials,.material-content,.material,app-material,app-solution-material')]
+            .filter(m => !m.parentElement.closest('app-materials,.material-content,.material,app-material,app-solution-material') && !m.closest('#tm-panel'));
+        for (const label of labels) {
+            let q = label;
+            while (q && q !== document.body && !q.querySelector('app-question-choice,li[class*="choice"],.option-item,.options li')) q = q.parentElement;
+            if (!q || q === document.body || labels.filter(l => q.contains(l)).length !== 1) continue;
+            const choice = q.querySelector('app-question-choice') || q;
+            const stem = choice.querySelector('app-format-html,.question-content,article.content,.stem');
+            let opts = [...choice.querySelectorAll('li[class*="choice"],.option-item,.options li')];
+            if (opts.length < 2) opts = [...choice.querySelectorAll('.choice-radio-label,.choice-checkbox-label')];
+            opts = opts.filter(o => !opts.some(other => other !== o && other.contains(o)));
+            if (!stem || opts.length < 2) continue;
+            const leaves = [...q.querySelectorAll('*')].filter(n => !n.children.length || ![...n.children].some(c=>compact(c)));
+            function field(name, pattern) {
+                let n = leaves.find(el => compact(el).replace(/[：:]$/,'') === name);
+                while (n && n !== q) {
+                    const v = compact(n).replace(name,'').replace(/^[：:]|[：:]$/g,'');
+                    if (pattern.test(v)) return v;
+                    n = n.parentElement;
+                }
+                return '';
+            }
+            const answer = /^[A-H]+$|^未(?:作)?答$/;
+            const key = field('正确答案',answer);
+            const rate = field('全站正确率',/^\d+(?:\.\d+)?%$/);
+            const time = field('答题用时',/^(?:\d+小时)?(?:\d+分)?\d+秒$|^\d+分$|^\d+:\d+$/);
+            const selected = opts.map((o,i) => o.matches('.selected,.checked,.active,[aria-checked=true]') ||
+                o.querySelector('input:checked,.selected,.checked,[aria-checked=true]') ? 'ABCDEFGH'[i] : '').join('');
+            const mine = field('你的答案',answer) || field('我的答案',answer) || selected;
+            const num = compact(q.querySelector('.title-index,.options-title,.question-index')).match(/\d+/)?.[0] || String(rows.length+1);
+            const mat = materials.filter(m => !m.contains(stem) && (m.compareDocumentPosition(stem) & Node.DOCUMENT_POSITION_FOLLOWING)).pop();
+            rows.push({num,mat,stem,opts,key,mine,time,rate});
+        }
+        const pageText = document.body.innerText.replace(/\s/g,'');
+        const expected = Number(pageText.match(/(?:共计|总题数)(\d+)题/)?.[1]);
+        if (pageText.includes('资料分析') && !materials.length && !pageText.includes('言语理解')) return alert('未读取到资料分析材料，请等待图表加载后再试。');
+        if (!rows.length || rows.length !== labels.length || (expected && expected !== rows.length)) {
+            return alert('已读取 '+rows.length+' 题，未能确认整卷完整。请在粉笔行测解析页滚动加载全部题目后重试。');
+        }
+        // 粉笔答对时省略个人答案。仅在整卷的对、错、未答计数均吻合时补齐。
+        const counts = ['答对','答错','未答'].map(k => Number(pageText.match(new RegExp(k+'(\\d+)(?:题|道)'))?.[1]));
+        const blank = r => r.mine.startsWith('未');
+        const wrong = r => r.mine && r.key && r.mine !== r.key && !blank(r);
+        if (counts.reduce((a,b)=>a+b,0) === rows.length && counts[1] === rows.filter(wrong).length &&
+            counts[2] === rows.filter(blank).length && rows.every(r=>r.key)) {
+            rows.forEach(r => { if (!r.mine) r.mine = r.key; });
+        }
+        const win = window.open('','_blank');
+        if (!win) return alert('请允许弹出打印预览窗口。');
+        const doc = win.document;
+        doc.write(`<!doctype html><meta charset="utf-8"><title>粉笔 · 练习复盘</title>
+        <style>
+        *{box-sizing:border-box}body{margin:0;background:#eef1f5;color:#181e29;font:11pt/1.55 Songti SC,serif}
+        nav{position:sticky;top:0;background:#19283e;color:white;padding:14px;text-align:center;font:14px system-ui}
+        label,select,button{margin:4px 9px}button,select{padding:7px;border:0;border-radius:5px}button{background:#3867df;color:white;cursor:pointer}
+        main{max-width:210mm;background:white;margin:18px auto;padding:15mm}
+        h1{font: bold 16pt system-ui;border-bottom:2px solid #27498a;padding-bottom:9px}
+        section,article,table,img,tr{break-inside:avoid}section{margin:12px 0 20px}
+        p{margin:3px 0}img{max-width:100%;max-height:234mm;object-fit:contain}img:not([flag=tex]){display:block;margin:5px auto}
+        table{border-collapse:collapse;width:100%;text-align:center}td,th{border:1px solid #bbb;padding:3px}
+        .grid{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;margin:4px 0 0 1.4em}
+        .stats{font:bold 10pt/1.55 system-ui;color:#364357}.bad{color:#ab2525}.good{color:#087456}
+        aside{break-after:avoid}article{margin:8px 0}small{font:10pt system-ui}
+        @page{size:A4;margin:15mm}@media print{nav{display:none}main{padding:0;margin:0}body{background:white}}
+        </style><nav><select><option>全部题目</option><option>仅错题</option><option>用时超过90秒</option></select>
+        <label><input type=checkbox checked>首页汇总</label><label><input type=checkbox checked>逐题数据</label>
+        <button>打印 / 保存 PDF</button><div></div></nav><main></main>`);
+        doc.close();
+        const main = doc.querySelector('main');
+        const [summary,stats] = doc.querySelectorAll('input');
+        const range = doc.querySelector('select'), print = doc.querySelector('button'), note = doc.querySelector('nav div');
+        const title = document.querySelector('.header-title,.paper-name,.header-center .title')?.innerText?.trim() || document.title || '行测练习';
+        doc.title = title + ' · 复盘';
+        function add(parent,tag,text,cls) {
+            const el = doc.createElement(tag);
+            if (text) el.textContent = text;
+            if (cls) el.className = cls;
+            parent.append(el);
+            return el;
+        }
+        function copy(source,target) {
+            for (const n of source.childNodes) {
+                if (n.nodeType === 3) { target.append(n.data); continue; }
+                if (n.nodeType !== 1 || n.matches('button,script,style,svg,input,.tabs,.label-tab,.material-nav,.input-radio,.input-checkbox,app-ti')) continue;
+                if (n.tagName === 'IMG') {
+                    const img = add(target,'img');
+                    img.src = n.currentSrc || n.src || n.dataset.src || '';
+                    if (n.getAttribute('flag')==='tex') img.setAttribute('flag','tex');
+                } else {
+                    const tag = n.localName;
+                    const dest = /^(p|br|b|strong|u|sup|sub|table|tbody|tr|td|th)$/.test(tag) ? add(target,tag) : target;
+                    if (tag==='td'||tag==='th') {dest.colSpan=n.colSpan;dest.rowSpan=n.rowSpan;}
+                    copy(n,dest);
+                }
+            }
+        }
+        function draw() {
+            main.replaceChildren();
+            const list = rows.filter(r => {
+                if (range.selectedIndex===1) return wrong(r);
+                const t = r.time.replace(':','分');
+                const seconds = unit => Number(t.match(new RegExp('(\\d+)'+unit))?.[1] || 0);
+                return range.selectedIndex!==2 || seconds('小时')*3600+seconds('分')*60+Number(t.match(/(\d+)秒?$/)?.[1]||0)>90;
+            });
+            const missing = rows.filter(r=>!r.time||!r.rate||!r.mine||!r.key).length;
+            note.textContent = '已选 '+list.length+' / '+rows.length+' 题'+(missing?' · '+missing+' 题数据不全，缺项显示 —，筛选仅使用已知数据':'');
+            print.disabled = !list.length;
+            add(main,'h1',title+' · 复盘');
+            if (summary.checked) {
+                add(main,'small','全卷 '+rows.length+' 题　已确认错题 '+rows.filter(wrong).length+' 题　'+range.value);
+                const table = add(main,'table');
+                const line = values => {const tr=add(table,'tr');values.forEach(v=>add(tr,'td',v||'—'));};
+                line(['题号','正确答案','你的答案','答题用时','全站正确率']);
+                list.forEach(r=>line([r.num,r.key,r.mine,r.time,r.rate]));
+            }
+            let last;
+            for (const r of list) {
+                if (r.mat && last!==r.mat) {
+                    last=r.mat;
+                    const box=add(main,'aside');
+                    add(box,'strong','【材料】');
+                    const parts = [...last.querySelectorAll('.material-content')];
+                    (parts.length ? parts : [last]).forEach(part=>copy(part,box));
+                }
+                const section=add(main,'section');
+                const stem=add(section,'div');
+                add(stem,'b',r.num+'. ');
+                copy(r.stem,stem);
+                if(stem.querySelector('p')) stem.querySelector('p').prepend(stem.firstChild);
+                const grid=add(section,'div','','grid');
+                if(r.opts.some(o=>compact(o).length>20)) grid.style.gridTemplateColumns='1fr';
+                r.opts.forEach((o,i)=>{
+                    const el=add(grid,'div');
+                    const content=o.querySelector('.choice-radio-label,.choice-checkbox-label,.options-material')||o;
+                    copy(content,el);
+                    if(!compact(el).startsWith('ABCDEFGH'[i])) el.prepend('ABCDEFGH'[i]+'. ');
+                });
+                if(stats.checked){
+                    const info=add(section,'div','','grid stats');
+                    add(info,'span','正确答案：'+(r.key||'—'),'good');
+                    add(info,'span','全站正确率：'+(r.rate||'—'));
+                    add(info,'span','你的答案：'+(r.mine||'—')+(wrong(r)?' ×':r.mine && r.mine===r.key?' √':''),wrong(r)?'bad':'');
+                    add(info,'span','答题用时：'+(r.time||'—'));
+                }
+            }
+        }
+        doc.querySelector('nav').onchange=draw;
+        print.onclick=async()=>{
+            const images=[...doc.images];
+            await Promise.allSettled(images.map(i=>i.decode()));
+            if(images.some(i=>!i.naturalWidth) && !win.confirm('有图片未加载，仍要打印吗？')) return;
+            win.print();
+        };
+        draw();
+    }
+    document.getElementById('tm-review').onclick = printReview;
     document.getElementById('tm-btn').addEventListener('click', async () => {
         // 推广期免费：跳过卡密验证，直接排版打印
         if (!PAY_WALL) {
@@ -4861,7 +5024,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
   const updateStatus = assistantSettings.querySelector('#dati-update-status');
   updateLink.href = releaseUrl;
   updateButton.onclick = () => {
-    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.12';
+    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.17';
     updateButton.disabled = true;
     updateLink.hidden = true;
     updateStatus.textContent = '正在检查 GitHub…';
