@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         粉笔打印与涂卡助手
 // @namespace    dati-card-local
-// @version      0.8.22
+// @version      0.8.23
 // @description  粉笔试卷排版打印、行测答题卡识别与批量录入
 // @author       打印模块：Gdz
 // @updateURL    https://raw.githubusercontent.com/ccav1yq7/fenbi-print-and-omr/main/dati-card.user.js
@@ -108,7 +108,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
 
     // 插件版本号：优先从油猴(GM_info)自动读取，书签等环境回退到默认值
-const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.22';
+const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.23';
 
     // ===== 付费墙总开关 =====
     // false = 推广期：全功能免费开放，免卡密免验证（不调后端、不扣次数），全参数可调
@@ -916,6 +916,8 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
         p{margin:3px 0}img{max-width:100%;max-height:234mm;object-fit:contain}img:not([flag=tex]){display:block;margin:5px auto}
         table{border-collapse:collapse;width:100%;text-align:center;margin-top:12px}td,th{border:1px solid var(--line);padding:4px}
         article td{border-width:0 0 1px}article tr:first-child{background:var(--soft);color:var(--muted)}
+        .accuracy{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;break-after:avoid;font:600 14px system-ui;color:var(--blue);border-bottom:1px solid var(--line);padding:5px 0;margin:0 0 5px}
+        @media print{.accuracy{font-size:9.5pt}}
         .top{display:flex;align-items:center;gap:10px;font-size:14px;margin-bottom:10px;color:var(--muted)}
         .top b{font-size:17px;color:var(--ink)}.top span{background:var(--soft);padding:1px 9px;border-radius:5px;font-size:13px}
         .top strong{margin-left:auto;font-size:13px}
@@ -1057,12 +1059,30 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
                     if(wrong(r)){cells[1].className='bad';cells[1].append(' ×');}
                 });
             }
-            let last, group=main;
+            function accuracy(items){
+                if(items.some(r=>!blank(r) && (!r.key || !r.mine))) return '—';
+                const hits=items.filter(r=>!blank(r) && r.mine===r.key).length;
+                return Math.round(hits*1000/items.length)/10+'%（'+hits+'/'+items.length+'）';
+            }
+            const overall=accuracy(rows);
+            const bucket=r=>Math.floor((Number(r.num)-1)/5);
+            let last, group=main, previousBucket;
             for (const r of list) {
                 let parent=group;
-                if (r.mat && last!==r.mat) {
+                const newMaterial=r.mat && last!==r.mat;
+                if (newMaterial) {
                     group=add(main,'div','','group');
                     parent=add(group,'div','','lead');
+                }
+                if (previousBucket!==bucket(r)) {
+                    previousBucket=bucket(r);
+                    const batch=rows.filter(item=>bucket(item)===previousBucket);
+                    const band=add(parent,'div','','accuracy');
+                    add(band,'span','整卷正确率　'+overall);
+                    const span=batch.length===1?r.num:batch[0].num+'–'+batch[batch.length-1].num;
+                    add(band,'span','第 '+span+' 题正确率　'+accuracy(batch));
+                }
+                if (newMaterial) {
                     last=r.mat;
                     const box=add(parent,'aside');
                     add(box,'strong','【材料】');
@@ -5212,7 +5232,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
   const updateStatus = assistantSettings.querySelector('#dati-update-status');
   updateLink.href = releaseUrl;
   updateButton.onclick = () => {
-    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.22';
+    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.23';
     updateButton.disabled = true;
     updateLink.hidden = true;
     updateStatus.textContent = '正在检查 GitHub…';
