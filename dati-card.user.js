@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         粉笔打印与涂卡助手
 // @namespace    dati-card-local
-// @version      0.8.17
+// @version      0.8.18
 // @description  粉笔试卷排版打印、行测答题卡识别与批量录入
 // @author       打印模块：Gdz
 // @updateURL    https://raw.githubusercontent.com/ccav1yq7/fenbi-print-and-omr/main/dati-card.user.js
@@ -108,7 +108,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
 
     // 插件版本号：优先从油猴(GM_info)自动读取，书签等环境回退到默认值
-const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.17';
+const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.18';
 
     // ===== 付费墙总开关 =====
     // false = 推广期：全功能免费开放，免卡密免验证（不调后端、不扣次数），全参数可调
@@ -823,7 +823,9 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
             const mine = field('你的答案',answer) || field('我的答案',answer) || selected;
             const num = compact(q.querySelector('.title-index,.options-title,.question-index')).match(/\d+/)?.[0] || String(rows.length+1);
             const mat = materials.filter(m => !m.contains(stem) && (m.compareDocumentPosition(stem) & Node.DOCUMENT_POSITION_FOLLOWING)).pop();
-            rows.push({num,mat,stem,opts,key,mine,time,rate});
+            const trap = field('易错项',/^[A-H]+$/);
+            const type = compact(q).includes('多选题') || key.length>1 || choice.querySelector('.choice-checkbox-label') ? '多选题' : '单选题';
+            rows.push({num,mat,stem,opts,key,mine,time,rate,trap,type});
         }
         const pageText = document.body.innerText.replace(/\s/g,'');
         const expected = Number(pageText.match(/(?:共计|总题数)(\d+)题/)?.[1]);
@@ -844,21 +846,56 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
         const doc = win.document;
         doc.write(`<!doctype html><meta charset="utf-8"><title>粉笔 · 练习复盘</title>
         <style>
-        *{box-sizing:border-box}body{margin:0;background:#eef1f5;color:#181e29;font:11pt/1.55 Songti SC,serif}
-        nav{position:sticky;top:0;background:#19283e;color:white;padding:14px;text-align:center;font:14px system-ui}
-        label,select,button{margin:4px 9px}button,select{padding:7px;border:0;border-radius:5px}button{background:#3867df;color:white;cursor:pointer}
-        main{max-width:210mm;background:white;margin:18px auto;padding:15mm}
-        h1{font: bold 16pt system-ui;border-bottom:2px solid #27498a;padding-bottom:9px}
-        section,article,table,img,tr{break-inside:avoid}section{margin:12px 0 20px}
+        *{box-sizing:border-box}
+        :root{--ink:#192a42;--muted:#596a81;--line:#dce4ef;--blue:#265fe2;--green:#00795e;--red:#c13740;--orange:#af5600;--paper:white;--soft:#f3f6fb;--bg:#eaf0f7}
+        body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 system-ui,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+        nav{position:sticky;top:0;z-index:1;background:var(--paper);box-shadow:0 1px 8px #10285010;border-bottom:1px solid var(--line);font-size:14px}
+        header{display:flex;align-items:center;justify-content:center;gap:18px;flex-wrap:wrap;padding:14px}
+        header strong{color:var(--blue);font-size:17px}
+        label,select,button{cursor:pointer}input{accent-color:var(--blue);vertical-align:middle;margin:0 6px 2px 0}
+        select,button{font:inherit;padding:7px 13px;border-radius:8px;border:1px solid var(--line);background:var(--paper);color:inherit}
+        button{background:#265fe2;color:white;border-color:transparent;font-weight:600}button:hover{background:#164bc8}button:disabled{opacity:.5}
+        nav div{color:var(--muted);font-size:13px}
+        main{max-width:850px;margin:28px auto;padding:0 14px}
+        section,aside,article,h1{background:var(--paper);border:1px solid var(--line);border-radius:16px;margin:14px 0;padding:24px 28px}
+        h1{font-size:22px;padding:0;border:0;background:none;margin:0 0 18px}
+        article{font-size:14px}small{font-size:14px;font-weight:600}
+        aside{break-after:avoid}aside strong{display:block;color:var(--blue);margin-bottom:10px}
+        section,img,tr,.lead{break-inside:avoid}
         p{margin:3px 0}img{max-width:100%;max-height:234mm;object-fit:contain}img:not([flag=tex]){display:block;margin:5px auto}
-        table{border-collapse:collapse;width:100%;text-align:center}td,th{border:1px solid #bbb;padding:3px}
-        .grid{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;margin:4px 0 0 1.4em}
-        .stats{font:bold 10pt/1.55 system-ui;color:#364357}.bad{color:#ab2525}.good{color:#087456}
-        aside{break-after:avoid}article{margin:8px 0}small{font:10pt system-ui}
-        @page{size:A4;margin:15mm}@media print{nav{display:none}main{padding:0;margin:0}body{background:white}}
-        </style><nav><select><option>全部题目</option><option>仅错题</option><option>用时超过90秒</option></select>
+        table{border-collapse:collapse;width:100%;text-align:center;margin-top:12px}td,th{border:1px solid var(--line);padding:4px}
+        article td{border-width:0 0 1px}article tr:first-child{background:var(--soft);color:var(--muted)}
+        .top{display:flex;align-items:center;gap:10px;font-size:14px;margin-bottom:10px;color:var(--muted)}
+        .top b{font-size:17px;color:var(--ink)}.top span{background:var(--soft);padding:1px 9px;border-radius:5px;font-size:13px}
+        .top strong{margin-left:auto;font-size:13px}
+        .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px 20px;margin:16px 0 4px}
+        .opt{display:flex;align-items:baseline;gap:11px;overflow-wrap:anywhere}.opt div{min-width:0}
+        .opt b{flex:none;text-align:center;border:1px solid var(--line);border-radius:50%;width:26px;line-height:24px;font-size:14px;font-weight:500;color:var(--muted)}
+        .opt .good,.opt .bad{border-color:currentColor;font-weight:700}
+        .stats{display:grid;grid-template-columns:repeat(5,1fr);background:var(--soft);border-radius:11px;padding:14px 0;margin-top:20px;text-align:center}
+        .stats div+div{border-left:1px solid var(--line)}
+        .stats b{display:block;font-size:19px;line-height:1.35}.stats span{font-size:13px;color:var(--muted)}
+        .blue{color:var(--blue)}.orange{color:var(--orange)}.bad,.opt .bad{color:var(--red)}.good,.opt .good{color:var(--green)}
+        @media screen{.opt .bad{background:#c13740;color:white;border-color:#c13740}}
+        @media screen and (prefers-color-scheme:dark){
+          :root{color-scheme:dark;--ink:#eef1f6;--muted:#b0b9ca;--line:#3d4450;--blue:#80aaff;--green:#45d6ad;--red:#ff8084;--orange:#ffaf62;--paper:#202329;--soft:#2c3038;--bg:#15171b}
+        }
+        @media screen and (max-width:650px){header{gap:8px;font-size:12px}section,aside,article{padding:15px}.stats b{font-size:14px}.stats span{font-size:10px}.grid{grid-template-columns:1fr}article{font-size:12px}}
+        @page{size:A4;margin:14mm 15mm}
+        @media print{
+          nav{display:none}main{padding:0;margin:0}body{background:white;font:11pt/1.5 "Songti SC",serif}
+          section,aside,article{border:none;border-radius:0;padding:0;margin:0 0 12pt}
+          section{border-top:1px solid var(--line);padding-top:8pt}
+          h1{font:700 15pt system-ui;margin-bottom:10pt}
+          article{font:10pt system-ui}article td{padding:3pt}
+          .grid{margin:6pt 0;gap:4pt 12pt}.top{margin-bottom:4pt}
+          .top,.stats,.opt b{font-family:system-ui}.top b,.stats b{font-size:11pt}.top span,.top strong,.stats span{font-size:9pt}
+          .opt b{font-size:9pt;width:15pt;line-height:14pt}
+          .stats{margin-top:7pt;padding:5pt 0;border:1px solid var(--line);border-radius:5pt}
+        }
+        </style><nav><header><strong>复盘打印</strong><select aria-label="打印范围"><option>全部题目</option><option>仅错题</option><option>用时超过90秒</option></select>
         <label><input type=checkbox checked>首页汇总</label><label><input type=checkbox checked>逐题数据</label>
-        <button>打印 / 保存 PDF</button><div></div></nav><main></main>`);
+        <div></div><button>打印 / 保存 PDF</button></header></nav><main></main>`);
         doc.close();
         const main = doc.querySelector('main');
         const [summary,stats] = doc.querySelectorAll('input');
@@ -901,40 +938,63 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
             print.disabled = !list.length;
             add(main,'h1',title+' · 复盘');
             if (summary.checked) {
-                add(main,'small','全卷 '+rows.length+' 题　已确认错题 '+rows.filter(wrong).length+' 题　'+range.value);
-                const table = add(main,'table');
+                const overview=add(main,'article');
+                add(overview,'small','全卷 '+rows.length+' 题　已确认错题 '+rows.filter(wrong).length+' 题　'+range.value);
+                const table = add(overview,'table');
                 const line = values => {const tr=add(table,'tr');values.forEach(v=>add(tr,'td',v||'—'));};
                 line(['题号','正确答案','你的答案','答题用时','全站正确率']);
-                list.forEach(r=>line([r.num,r.key,r.mine,r.time,r.rate]));
+                list.forEach(r=>{
+                    line([r.num,r.key,r.mine,r.time,r.rate]);
+                    const cells=table.lastChild.children;
+                    cells[1].className='good';
+                    if(wrong(r)){cells[2].className='bad';cells[2].append(' ×');}
+                });
             }
             let last;
             for (const r of list) {
+                let parent=main;
                 if (r.mat && last!==r.mat) {
+                    parent=add(main,'div','','lead');
                     last=r.mat;
-                    const box=add(main,'aside');
+                    const box=add(parent,'aside');
                     add(box,'strong','【材料】');
                     const parts = [...last.querySelectorAll('.material-content')];
                     (parts.length ? parts : [last]).forEach(part=>copy(part,box));
                 }
-                const section=add(main,'section');
-                const stem=add(section,'div');
-                add(stem,'b',r.num+'. ');
-                copy(r.stem,stem);
-                if(stem.querySelector('p')) stem.querySelector('p').prepend(stem.firstChild);
+                const section=add(parent,'section');
+                const top=add(section,'div','','top');
+                add(top,'b',r.num+'.');
+                add(top,'span',r.type);
+                const correct=r.key && r.mine===r.key;
+                if(stats.checked && (wrong(r)||correct||blank(r))) {
+                    add(top,'strong',wrong(r)?'× 答错':correct?'✓ 答对':'未答',wrong(r)?'bad':correct?'good':'');
+                }
+                copy(r.stem,add(section,'div'));
                 const grid=add(section,'div','','grid');
                 if(r.opts.some(o=>compact(o).length>20)) grid.style.gridTemplateColumns='1fr';
                 r.opts.forEach((o,i)=>{
-                    const el=add(grid,'div');
+                    const letter='ABCDEFGH'[i];
+                    const item=add(grid,'div','','opt');
+                    const status=r.key.includes(letter)?'good':r.key && r.mine.includes(letter)?'bad':'';
+                    add(item,'b',letter,stats.checked?status:'');
+                    const el=add(item,'div');
                     const content=o.querySelector('.choice-radio-label,.choice-checkbox-label,.options-material')||o;
                     copy(content,el);
-                    if(!compact(el).startsWith('ABCDEFGH'[i])) el.prepend('ABCDEFGH'[i]+'. ');
+                    const first=doc.createTreeWalker(el,4).nextNode();
+                    if(first && first.data.trim().startsWith(letter)) first.data=first.data.replace(/^\s*[A-H](?:[.、．]\s*|\s+|$)/,'');
                 });
                 if(stats.checked){
-                    const info=add(section,'div','','grid stats');
-                    add(info,'span','正确答案：'+(r.key||'—'),'good');
-                    add(info,'span','全站正确率：'+(r.rate||'—'));
-                    add(info,'span','你的答案：'+(r.mine||'—')+(wrong(r)?' ×':r.mine && r.mine===r.key?' √':''),wrong(r)?'bad':'');
-                    add(info,'span','答题用时：'+(r.time||'—'));
+                    const info=add(section,'div','','stats');
+                    function metric(label,value,color){
+                        const col=add(info,'div');
+                        add(col,'b',value||'—',value?color:'');
+                        add(col,'span',label);
+                    }
+                    metric('正确答案',r.key,'good');
+                    metric('你的答案',r.mine,wrong(r)?'bad':correct?'good':'');
+                    metric('全站正确率',r.rate,'blue');
+                    metric('答题用时',r.time,'blue');
+                    metric('易错项',r.trap,'orange');
                 }
             }
         }
@@ -5024,7 +5084,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
   const updateStatus = assistantSettings.querySelector('#dati-update-status');
   updateLink.href = releaseUrl;
   updateButton.onclick = () => {
-    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.17';
+    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.18';
     updateButton.disabled = true;
     updateLink.hidden = true;
     updateStatus.textContent = '正在检查 GitHub…';
