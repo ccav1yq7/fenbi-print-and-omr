@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         粉笔打印与涂卡助手
 // @namespace    dati-card-local
-// @version      0.8.23
+// @version      0.8.24
 // @description  粉笔试卷排版打印、行测答题卡识别与批量录入
 // @author       打印模块：Gdz
 // @updateURL    https://raw.githubusercontent.com/ccav1yq7/fenbi-print-and-omr/main/dati-card.user.js
@@ -108,7 +108,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
 
     // 插件版本号：优先从油猴(GM_info)自动读取，书签等环境回退到默认值
-const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.23';
+const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.24';
 
     // ===== 付费墙总开关 =====
     // false = 推广期：全功能免费开放，免卡密免验证（不调后端、不扣次数），全参数可调
@@ -874,9 +874,8 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
             const mine = field('你的答案',answer) || field('我的答案',answer) || selected;
             const num = compact(q.querySelector('.title-index,.options-title,.question-index')).match(/\d+/)?.[0] || String(rows.length+1);
             const mat = materials.filter(m => !m.contains(stem) && (m.compareDocumentPosition(stem) & Node.DOCUMENT_POSITION_FOLLOWING)).pop();
-            const trap = field('易错项',/^[A-H]+$/);
             const type = compact(q).includes('多选题') || key.length>1 || choice.querySelector('.choice-checkbox-label') ? '多选题' : '单选题';
-            rows.push({num,mat,stem,opts,key,mine,time,rate,trap,type});
+            rows.push({num,mat,stem,opts,key,mine,time,rate,type});
         }
         const pageText = document.body.innerText.replace(/\s/g,'');
         const expected = Number(pageText.match(/(?:共计|总题数)(\d+)题/)?.[1]);
@@ -925,8 +924,8 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
         .opt{display:flex;align-items:baseline;gap:11px;overflow-wrap:anywhere}.opt div{min-width:0}
         .opt b{flex:none;text-align:center;border:1px solid var(--line);border-radius:50%;width:26px;line-height:24px;font-size:14px;font-weight:500;color:var(--muted)}
         .opt .good,.opt .bad{border-color:currentColor;font-weight:700}
-        .stats{display:grid;grid-template-columns:repeat(5,1fr);background:var(--soft);border-radius:11px;padding:14px 0;margin-top:20px;text-align:center}
-        .stats.solved{grid-template-columns:repeat(4,1fr)}
+        .stats{display:grid;grid-template-columns:repeat(4,1fr);background:var(--soft);border-radius:11px;padding:14px 0;margin-top:20px;text-align:center}
+        .stats.solved{grid-template-columns:repeat(3,1fr)}
         .stats div+div{border-left:1px solid var(--line)}
         .stats b{display:block;font-size:19px;line-height:1.35}.stats span{font-size:13px;color:var(--muted)}
         .blue{color:var(--blue)}.orange{color:var(--orange)}.bad,.opt .bad{color:var(--red)}.good,.opt .good{color:var(--green)}
@@ -1142,7 +1141,6 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
                     if(!correct) metric('正确答案',r.key,'good');
                     metric('全站正确率',r.rate,'blue');
                     metric('答题用时',r.time,'blue');
-                    metric('易错项',r.trap,'orange');
                 }
             }
         }
@@ -5232,7 +5230,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
   const updateStatus = assistantSettings.querySelector('#dati-update-status');
   updateLink.href = releaseUrl;
   updateButton.onclick = () => {
-    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.23';
+    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.24';
     updateButton.disabled = true;
     updateLink.hidden = true;
     updateStatus.textContent = '正在检查 GitHub…';
