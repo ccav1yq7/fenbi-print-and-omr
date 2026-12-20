@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         粉笔打印与涂卡助手
 // @namespace    dati-card-local
-// @version      0.8.18
+// @version      0.8.19
 // @description  粉笔试卷排版打印、行测答题卡识别与批量录入
 // @author       打印模块：Gdz
 // @updateURL    https://raw.githubusercontent.com/ccav1yq7/fenbi-print-and-omr/main/dati-card.user.js
@@ -108,7 +108,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
 
     // 插件版本号：优先从油猴(GM_info)自动读取，书签等环境回退到默认值
-const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.18';
+const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.19';
 
     // ===== 付费墙总开关 =====
     // false = 推广期：全功能免费开放，免卡密免验证（不调后端、不扣次数），全参数可调
@@ -786,6 +786,57 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
         });
     }
 
+    // 只关联同一标签页中近期的交卷动作和随后打开的解析记录。
+    const reviewTitle = () => {
+        const el = document.querySelector('.header-title,.paper-name,.header-center .title,[data-paper-title]');
+        return (el?.getAttribute('data-paper-title') || el?.title || el?.innerText || '').trim();
+    };
+    const reviewKey = () => 'dati-review-time:' + location.pathname;
+    const pendingReview = 'dati-pending-submit';
+    function localMinute(date) {
+        const pad = n => String(n).padStart(2,'0');
+        return date.getFullYear()+'-'+pad(date.getMonth()+1)+'-'+pad(date.getDate())+'T'+pad(date.getHours())+':'+pad(date.getMinutes());
+    }
+    document.addEventListener('click', e => {
+        if (!e.isTrusted || !location.pathname.startsWith('/ti/exam/exercise/')) return;
+        const button = e.target.closest('button,[role=button],a,.btn') || e.target;
+        if (!/^(?:确认|确定|立即)?(?:交卷|提交试卷|结束练习|提交答案)$/.test(button.textContent.trim())) return;
+        sessionStorage.setItem(pendingReview,JSON.stringify({at:Date.now(),title:reviewTitle()}));
+    },true);
+    function bindReviewTime() {
+        if (!location.pathname.startsWith('/ti/exam/solution/')) return;
+        const data = sessionStorage.getItem(pendingReview);
+        if (!data) return;
+        sessionStorage.removeItem(pendingReview);
+        try {
+            const {at,title} = JSON.parse(data);
+            if (Date.now()-at < 0 || Date.now()-at > 90000 || !title || !/^\/ti\/exam\/solution\/[\w-]+\/?$/.test(location.pathname)) return;
+            sessionStorage.setItem(reviewKey(), JSON.stringify({title,time:localMinute(new Date(at))}));
+        } catch (_) {}
+    }
+    bindReviewTime();
+    let lastReviewPath = location.pathname;
+    setInterval(()=>{
+        if (lastReviewPath===location.pathname) return;
+        lastReviewPath=location.pathname;
+        bindReviewTime();
+        if (!location.pathname.startsWith('/ti/exam/exercise/')) sessionStorage.removeItem(pendingReview);
+    },1000);
+    function completionInfo() {
+        bindReviewTime();
+        const text = document.body.innerText.split(/考试情况|单选题|多选题/)[0];
+        const match = text.match(/(?:完成时间|交卷时间|提交时间|结束时间|作答完成于|完成于)\s*[:：]?\s*(\d{4})[-年/.](\d{1,2})[-月/.](\d{1,2})日?[\sT]+(\d{1,2})[:：](\d{2})/);
+        if (match) {
+            const [y,m,d,h,i] = match.slice(1).map(Number);
+            const date = new Date(y,m-1,d,h,i);
+            if (date.getMonth()===m-1 && date.getDate()===d && h<24 && i<60) return {time:localMinute(date),label:'完成时间'};
+        }
+        try {
+            const saved=JSON.parse(sessionStorage.getItem(reviewKey()));
+            if (saved?.title && saved.title===reviewTitle()) return {time:saved.time,label:'交卷点击时间'};
+        } catch (_) {}
+        return {time:'',label:'完成时间'};
+    }
     // 复盘只读取已渲染的解析，按每道题自己的统计栏取值。
     function printReview() {
         const compact = node => (node?.textContent || '').replace(/\s/g, '');
@@ -881,9 +932,16 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
           :root{color-scheme:dark;--ink:#eef1f6;--muted:#b0b9ca;--line:#3d4450;--blue:#80aaff;--green:#45d6ad;--red:#ff8084;--orange:#ffaf62;--paper:#202329;--soft:#2c3038;--bg:#15171b}
         }
         @media screen and (max-width:650px){header{gap:8px;font-size:12px}section,aside,article{padding:15px}.stats b{font-size:14px}.stats span{font-size:10px}.grid{grid-template-columns:1fr}article{font-size:12px}}
-        @page{size:A4;margin:14mm 15mm}
+        footer{max-width:822px;margin:18px auto;display:flex;gap:12px;align-items:center;justify-content:space-between;color:var(--muted);border-bottom:1px solid var(--line);padding-bottom:10px;font:13px system-ui}
+        footer label{display:flex;gap:8px;align-items:center;white-space:nowrap}
+        footer label:first-child{flex:1;min-width:0}
+        footer input{width:100%;min-width:0;color:var(--ink);font:inherit;background:var(--paper);border:1px solid var(--line);padding:7px;border-radius:6px}
+        footer output{display:none}
+        @media screen and (max-width:650px){footer{display:block}footer label{margin-bottom:6px}}
+        @page{size:A4;margin:21mm 15mm 14mm}
         @media print{
-          nav{display:none}main{padding:0;margin:0}body{background:white;font:11pt/1.5 "Songti SC",serif}
+          footer,nav{display:none}main{padding:0;margin:0}body{background:white;font:11pt/1.5 "Songti SC",serif}
+
           section,aside,article{border:none;border-radius:0;padding:0;margin:0 0 12pt}
           section{border-top:1px solid var(--line);padding-top:8pt}
           h1{font:700 15pt system-ui;margin-bottom:10pt}
@@ -900,8 +958,32 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
         const main = doc.querySelector('main');
         const [summary,stats] = doc.querySelectorAll('input');
         const range = doc.querySelector('select'), print = doc.querySelector('button'), note = doc.querySelector('nav div');
-        const title = document.querySelector('.header-title,.paper-name,.header-center .title')?.innerText?.trim() || document.title || '行测练习';
-        doc.title = title + ' · 复盘';
+        const meta=completionInfo();
+        const bar=doc.createElement('footer');
+        bar.innerHTML='<label>练习名称<input type=text maxlength=90></label><label><span></span><input type=datetime-local></label><output></output><output></output>';
+        main.before(bar);
+        const [nameInput,timeInput]=bar.querySelectorAll('input');
+        const [nameOut,timeOut]=bar.querySelectorAll('output');
+        nameInput.value=reviewTitle() || document.title || '行测练习';
+        timeInput.value=meta.time;
+        const pageStyle=doc.createElement('style');
+        doc.head.append(pageStyle);
+        const cssString=value=>'"'+Array.from(value,c=>'\\'+c.codePointAt(0).toString(16)+' ').join('')+'"';
+        let title;
+        function updateHeading(){
+            title=nameInput.value.trim() || '行测练习';
+            const label=timeInput.value && timeInput.value===meta.time ? meta.label : '完成时间';
+            bar.querySelector('span').textContent=label;
+            nameOut.textContent=title;
+            timeOut.textContent=label+'　'+(timeInput.value.replace('T',' ') || '未获取');
+            pageStyle.textContent='@page { @top-left {content:'+cssString(title)+';font:600 9pt system-ui;color:#244a88;width:60%;text-align:left} @top-right {content:'+cssString(timeOut.textContent)+';font:9pt system-ui;color:#475971;text-align:right} }';
+            const margins=pageStyle.sheet.cssRules[0]?.cssRules?.length;
+            pageStyle.textContent+=margins?'@media print{h1{display:none}}':'@media print{footer{display:flex}footer output{display:block}footer label,h1{display:none}}';
+            doc.title=getPrintFileName([timeInput.value.replace('T',' ').replace(':','-'),title,'复盘'].filter(Boolean).join(' · '));
+            if(main.querySelector('h1')) main.querySelector('h1').textContent=title+' · 复盘';
+        }
+        bar.oninput=updateHeading;
+        updateHeading();
         function add(parent,tag,text,cls) {
             const el = doc.createElement(tag);
             if (text) el.textContent = text;
@@ -5084,7 +5166,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
   const updateStatus = assistantSettings.querySelector('#dati-update-status');
   updateLink.href = releaseUrl;
   updateButton.onclick = () => {
-    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.18';
+    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.19';
     updateButton.disabled = true;
     updateLink.hidden = true;
     updateStatus.textContent = '正在检查 GitHub…';
