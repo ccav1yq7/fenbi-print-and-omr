@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         粉笔打印与涂卡助手
 // @namespace    dati-card-local
-// @version      0.8.25
+// @version      0.8.26
 // @description  粉笔试卷排版打印、行测答题卡识别与批量录入
 // @author       打印模块：Gdz
 // @updateURL    https://raw.githubusercontent.com/ccav1yq7/fenbi-print-and-omr/main/dati-card.user.js
@@ -108,7 +108,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
 
     // 插件版本号：优先从油猴(GM_info)自动读取，书签等环境回退到默认值
-const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.25';
+const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.26';
 
     // ===== 付费墙总开关 =====
     // false = 推广期：全功能免费开放，免卡密免验证（不调后端、不扣次数），全参数可调
@@ -958,6 +958,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
           .dense :is(section,aside){margin:0 0 5pt;padding:4pt 0 0}
           .dense p{margin:0}.dense aside strong{display:inline;margin:0}
           .dense aside img:not([flag=tex]){max-height:62mm;max-width:100%;margin:3pt auto}
+          .dense aside.chart-only img:not([flag=tex]){width:100%;height:auto;max-height:120mm;object-fit:contain}
           .dense aside .pair{display:flex;align-items:center;gap:2%;margin:3pt 0}
           .dense aside .pair img{width:49%;height:auto;margin:0}
           .dense section img:not([flag=tex]){max-height:31mm;margin:2pt auto}
@@ -974,6 +975,12 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
           .dense .stats span{font-size:8.5pt}.dense .stats b{font-size:9pt}
           .dense .group{break-inside:avoid}
         }
+        .chart-tools{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:8px 12px;margin:6px 0 12px;background:var(--soft);border-radius:8px;font:13px system-ui;color:var(--muted)}
+        .chart-tools input{flex:1;min-width:90px;margin:0}.chart-tools button{background:var(--paper);color:var(--blue);border-color:var(--line);padding:3px 9px}
+        .chart-tools small{font-size:12px;font-weight:400}
+        aside img[data-sized]{display:block!important;width:var(--chart-width)!important;height:auto!important;max-height:232mm!important;object-fit:contain;margin:3pt auto!important}
+        .dense aside .pair.stacked{display:block}
+        @media print{.chart-tools{display:none!important}}
         </style><nav><header><strong>复盘打印</strong><select aria-label="打印范围"><option>全部题目</option><option>仅错题</option><option>用时超过90秒</option></select>
         <label><input type=checkbox>首页汇总</label><label><input type=checkbox checked>逐题数据</label><label><input type=checkbox checked>省纸排版</label>
         <div></div><button>打印 / 保存 PDF</button></header></nav><main></main>`);
@@ -1029,6 +1036,45 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
                     copy(n,dest);
                 }
             }
+        }
+        const chartWidths=new WeakMap();
+        function chartControls(box,charts,material){
+            if(!charts.length) return;
+            const tools=add(box,'div','','chart-tools');
+            box.querySelector('strong').after(tools);
+            add(tools,'span','本组图宽');
+            const slider=add(tools,'input');
+            slider.type='range';
+            slider.min=25;
+            slider.max=100;
+            slider.setAttribute('aria-label','本组图片占版心宽度');
+            const value=add(tools,'span');
+            const reset=add(tools,'button','恢复自动');
+            add(tools,'small','放大可能增加页数');
+            const pair=box.querySelector('.pair');
+            function apply(){
+                const manual=chartWidths.get(material);
+                const paired=pair && (!manual || manual<=49);
+                pair?.classList.toggle('stacked',!paired);
+                const widths=charts.map(img=>{
+                    const ratio=img.naturalWidth/(img.naturalHeight||1);
+                    const limit=box.classList.contains('chart-only')?120:62;
+                    const auto=paired?49:Math.min(100,Math.max(25,Math.round(100*limit*(ratio||1)/180)));
+                    const width=manual||auto;
+                    if (manual || dense.checked) {
+                        img.setAttribute('data-sized','');
+                        img.style.setProperty('--chart-width',width+'%');
+                    } else img.removeAttribute('data-sized');
+                    return width;
+                });
+                slider.value=widths[0];
+                value.textContent=(manual?'':'自动 ')+(manual||dense.checked? [...new Set(widths)].join(' / ')+'%':'原图');
+                reset.disabled=!manual;
+            }
+            slider.oninput=()=>{chartWidths.set(material,Number(slider.value));apply();};
+            reset.onclick=()=>{chartWidths.delete(material);apply();};
+            charts.forEach(img=>img.addEventListener('load',apply,{once:true}));
+            apply();
         }
         function draw() {
             main.replaceChildren();
@@ -1096,6 +1142,9 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
                         copy(part,box);
                     }
                     const charts=[...box.querySelectorAll('img:not([flag=tex])')];
+                    if(charts.length===1 && !charts[0].closest('table') && compact(box).replace('【材料】','').length<24) {
+                        box.classList.add('chart-only');
+                    }
                     if(dense.checked && charts.length===2 && charts.every(i=>!i.closest('table'))){
                         const between=doc.createRange();
                         between.setStartAfter(charts[0]); between.setEndBefore(charts[1]);
@@ -1106,6 +1155,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
                             pair.append(...charts);
                         }
                     }
+                    chartControls(box,charts,last);
                 }
                 const section=add(parent,'section');
                 const top=add(section,'div','','top');
@@ -5230,7 +5280,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
   const updateStatus = assistantSettings.querySelector('#dati-update-status');
   updateLink.href = releaseUrl;
   updateButton.onclick = () => {
-    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.25';
+    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.26';
     updateButton.disabled = true;
     updateLink.hidden = true;
     updateStatus.textContent = '正在检查 GitHub…';
