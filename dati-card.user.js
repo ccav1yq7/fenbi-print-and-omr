@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         粉笔打印与涂卡助手
 // @namespace    dati-card-local
-// @version      0.8.26
+// @version      0.8.27
 // @description  粉笔试卷排版打印、行测答题卡识别与批量录入
 // @author       打印模块：Gdz
 // @updateURL    https://raw.githubusercontent.com/ccav1yq7/fenbi-print-and-omr/main/dati-card.user.js
@@ -108,7 +108,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
 
     // 插件版本号：优先从油猴(GM_info)自动读取，书签等环境回退到默认值
-const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.26';
+const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.27';
 
     // ===== 付费墙总开关 =====
     // false = 推广期：全功能免费开放，免卡密免验证（不调后端、不扣次数），全参数可调
@@ -878,7 +878,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
             rows.push({num,mat,stem,opts,key,mine,time,rate,type});
         }
         const pageText = document.body.innerText.replace(/\s/g,'');
-        const expected = Number(pageText.match(/(?:共计|总题数)(\d+)题/)?.[1]);
+        const expected = Number(pageText.match(/共计(\d+)题/)?.[1] || (pageText.split('总题数').length===2 && pageText.match(/总题数(\d+)题/)?.[1]));
         if (pageText.includes('资料分析') && !materials.length && !pageText.includes('言语理解')) return alert('未读取到资料分析材料，请等待图表加载后再试。');
         if (!rows.length || rows.length !== labels.length || (expected && expected !== rows.length)) {
             return alert('已读取 '+rows.length+' 题，未能确认整卷完整。请在粉笔行测解析页滚动加载全部题目后重试。');
@@ -981,7 +981,14 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
         aside img[data-sized]{display:block!important;width:var(--chart-width)!important;height:auto!important;max-height:232mm!important;object-fit:contain;margin:3pt auto!important}
         .dense aside .pair.stacked{display:block}
         @media print{.chart-tools{display:none!important}}
+        .modules{font:13px/1.4 system-ui;margin:0 0 14px;break-inside:auto}
+        .modules :is(th,td){padding:3px 8px;border-width:0 0 1px}
+        .modules :first-child:is(td,th){text-align:left}
+        .modules .major{font-weight:700;color:var(--blue);background:var(--soft);break-after:avoid}
+        .modules .detail td:first-child{padding-left:24px}
+        @media print{.modules{font-size:9pt}.modules :is(th,td){padding-block:2pt}}
         </style><nav><header><strong>复盘打印</strong><select aria-label="打印范围"><option>全部题目</option><option>仅错题</option><option>用时超过90秒</option></select>
+        <select id="accuracy-mode" aria-label="正确率统计方式"><option value="modules">套卷 · 按模块</option><option value="five">演练 · 每5题</option></select>
         <label><input type=checkbox>首页汇总</label><label><input type=checkbox checked>逐题数据</label><label><input type=checkbox checked>省纸排版</label>
         <div></div><button>打印 / 保存 PDF</button></header></nav><main></main>`);
         doc.close();
@@ -1076,6 +1083,52 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
             charts.forEach(img=>img.addEventListener('load',apply,{once:true}));
             apply();
         }
+        // 分类可以相互重叠，保留粉笔逐行给出的分母和正确率，不据此推算连续题号。
+        function readModules(){
+            const chapters=new Set([...document.querySelectorAll('.chapter-name')].map(n=>compact(n).replace(/[（(].*$/,'')));
+            const major=/^(?:政治理论|常识判断|言语理解(?:与表达|和表达)?|数量关系|判断推理|科学推理|资料分析|综合分析|公共基础知识|法律常识|数字推理与数学运算)$/;
+            const result=[];
+            const pattern=/^(.{1,32}?)总题数(\d+)题答对(\d+)[道题]正确率(\d+(?:\.\d+)?%)(?:用时((?:\d+小时)?(?:\d+分)?(?:\d+秒)?))?$/;
+            const walker=document.createTreeWalker(document.body,4);
+            const visited=new Set();
+            while(walker.nextNode()){
+                if(!walker.currentNode.data.includes('总题数')) continue;
+                let node=walker.currentNode.parentElement;
+                while(node && node!==document.body && !visited.has(node)){
+                    visited.add(node);
+                    const text=compact(node).replace(/[|｜:：]/g,'');
+                    if(text.length>130 || text.split('总题数').length>2) break;
+                    const match=text.match(pattern);
+                    if(match && node.getClientRects().length){
+                        const [,name,total,hits,rate,time]=match;
+                        result.push({name,total,hits,rate,time,major:major.test(name)||chapters.has(name)});
+                        break;
+                    }
+                    node=node.parentElement;
+                }
+            }
+            return result;
+        }
+        const modules=readModules();
+        const mode=doc.querySelector('#accuracy-mode');
+        mode.value=/每日演练/.test(title) && modules.filter(m=>m.major).length<2 ? 'five':'modules';
+        function showModules(overall){
+            const band=add(main,'div','','accuracy');
+            add(band,'span','整卷正确率　'+overall);
+            if(!modules.length){
+                note.append(' · 未读取到模块，请展开粉笔「考试情况」后重新生成');
+                return;
+            }
+            note.append(' · 已读取 '+modules.length+' 项，缺少小模块时请展开「考试情况」后重新生成');
+            const table=add(main,'table','','modules');
+            const head=add(add(table,'thead'),'tr');
+            ['模块 / 考点','答对 / 总题数','正确率','用时'].forEach(v=>add(head,'th',v));
+            const body=add(table,'tbody');
+            for(const m of modules){
+                const tr=add(body,'tr','',m.major?'major':'detail');
+                [m.name,m.hits+' / '+m.total,m.rate,m.time||'—'].forEach(v=>add(tr,'td',v));
+            }
+        }
         function draw() {
             main.replaceChildren();
             main.classList.toggle("dense",dense.checked);
@@ -1089,6 +1142,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
             note.textContent = '已选 '+list.length+' / '+rows.length+' 题'+(missing?' · '+missing+' 题数据不全，缺项显示 —，筛选仅使用已知数据':'');
             print.disabled = !list.length;
             add(main,'h1',title+' · 复盘');
+            if(mode.value==='modules') showModules(accuracy(rows));
             if (summary.checked) {
                 const overview=add(main,'article');
                 add(overview,'small','全卷 '+rows.length+' 题　已确认错题 '+rows.filter(wrong).length+' 题　'+range.value);
@@ -1119,7 +1173,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
                     group=add(main,'div','','group');
                     parent=add(group,'div','','lead');
                 }
-                if (previousBucket!==bucket(r)) {
+                if (mode.value==='five' && previousBucket!==bucket(r)) {
                     previousBucket=bucket(r);
                     const batch=rows.filter(item=>bucket(item)===previousBucket);
                     const band=add(parent,'div','','accuracy');
@@ -5280,7 +5334,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
   const updateStatus = assistantSettings.querySelector('#dati-update-status');
   updateLink.href = releaseUrl;
   updateButton.onclick = () => {
-    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.26';
+    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.27';
     updateButton.disabled = true;
     updateLink.hidden = true;
     updateStatus.textContent = '正在检查 GitHub…';
