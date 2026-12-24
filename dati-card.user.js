@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         粉笔打印与涂卡助手
 // @namespace    dati-card-local
-// @version      0.8.27
+// @version      0.8.28
 // @description  粉笔试卷排版打印、行测答题卡识别与批量录入
 // @author       打印模块：Gdz
 // @updateURL    https://raw.githubusercontent.com/ccav1yq7/fenbi-print-and-omr/main/dati-card.user.js
@@ -108,7 +108,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
 
     // 插件版本号：优先从油猴(GM_info)自动读取，书签等环境回退到默认值
-const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.27';
+const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '0.8.28';
 
     // ===== 付费墙总开关 =====
     // false = 推广期：全功能免费开放，免卡密免验证（不调后端、不扣次数），全参数可调
@@ -981,12 +981,28 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
         aside img[data-sized]{display:block!important;width:var(--chart-width)!important;height:auto!important;max-height:232mm!important;object-fit:contain;margin:3pt auto!important}
         .dense aside .pair.stacked{display:block}
         @media print{.chart-tools{display:none!important}}
-        .modules{font:13px/1.4 system-ui;margin:0 0 14px;break-inside:auto}
-        .modules :is(th,td){padding:3px 8px;border-width:0 0 1px}
-        .modules :first-child:is(td,th){text-align:left}
-        .modules .major{font-weight:700;color:var(--blue);background:var(--soft);break-after:avoid}
-        .modules .detail td:first-child{padding-left:24px}
-        @media print{.modules{font-size:9pt}.modules :is(th,td){padding-block:2pt}}
+        .modules{background:var(--paper);border-radius:14px;padding:20px 26px;margin:0 0 18px;font:14px/1.4 system-ui;font-variant-numeric:tabular-nums}
+        .modules .accuracy{align-items:center;color:var(--ink);font-size:19px;border:0;padding:0 0 14px}
+        .modules .score{font-size:13px;color:var(--muted);font-weight:500}
+        .score b{color:var(--blue);font-size:22px;margin:0 6px}
+        .modules .row{display:grid;grid-template-columns:34% 15% 31% 20%;align-items:center;text-align:right;break-inside:avoid;padding:8px 12px}
+        .modules .row>:first-child{text-align:left;overflow-wrap:anywhere}
+        .modules .legend{color:var(--muted);font-size:.88em;border-top:1px solid var(--line);break-after:avoid}
+        .modules .major{background:var(--soft);font-weight:650;border-radius:6px;border-left:3px solid var(--blue);margin:3px 0;break-after:avoid}
+        .modules .detail{font-size:.94em;color:var(--muted);border-bottom:1px solid var(--line)}
+        .modules .detail>:first-child{padding-left:18px;color:var(--ink)}
+        .modules .rate{display:flex;align-items:center;justify-content:flex-end;gap:8px;font-weight:650;color:var(--ink)}
+        .rate b{width:3.1em}
+        .rate i{width:58%;border-bottom:4px solid var(--line);height:0}
+        .rate em{display:block;border-bottom:4px solid var(--blue)}
+        .modules .weak,.weak em{color:var(--red);border-color:var(--red)}
+        @media screen and (max-width:600px){.modules{padding:10px;font-size:12px}.rate i{display:none}.modules .row{padding:6px 2px}}
+        @media print{
+            .modules{font-size:10pt;margin:0 0 10pt;padding:0;print-color-adjust:exact}
+            .modules .accuracy{font-size:13pt;padding-bottom:4pt}
+            .modules .score{font-size:9pt}.score b{font-size:15pt}
+            .modules .row{padding:3pt 7pt}.modules .major{border-top:1px solid var(--line);border-radius:0}
+        }
         </style><nav><header><strong>复盘打印</strong><select aria-label="打印范围"><option>全部题目</option><option>仅错题</option><option>用时超过90秒</option></select>
         <select id="accuracy-mode" aria-label="正确率统计方式"><option value="modules">套卷 · 按模块</option><option value="five">演练 · 每5题</option></select>
         <label><input type=checkbox>首页汇总</label><label><input type=checkbox checked>逐题数据</label><label><input type=checkbox checked>省纸排版</label>
@@ -1113,20 +1129,30 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
         const mode=doc.querySelector('#accuracy-mode');
         mode.value=/每日演练/.test(title) && modules.filter(m=>m.major).length<2 ? 'five':'modules';
         function showModules(overall){
-            const band=add(main,'div','','accuracy');
-            add(band,'span','整卷正确率　'+overall);
+            const report=add(main,'div','','modules');
+            const band=add(report,'div','','accuracy');
+            add(band,'span','模块表现');
+            const score=add(band,'span','整卷正确率','score');
+            const [percent,fraction]=overall.split('（');
+            add(score,'b',percent);
+            if(fraction) score.append('（'+fraction);
             if(!modules.length){
-                note.append(' · 未读取到模块，请展开粉笔「考试情况」后重新生成');
+                note.append(' · 请展开粉笔「考试情况」后重新生成');
                 return;
             }
-            note.append(' · 已读取 '+modules.length+' 项，缺少小模块时请展开「考试情况」后重新生成');
-            const table=add(main,'table','','modules');
-            const head=add(add(table,'thead'),'tr');
-            ['模块 / 考点','答对 / 总题数','正确率','用时'].forEach(v=>add(head,'th',v));
-            const body=add(table,'tbody');
+            note.append(' · 已读取 '+modules.length+' 项');
+            note.title='缺少小模块时请展开粉笔「考试情况」后重新生成';
+            const head=add(report,'div','','row legend');
+            ['模块 / 考点','答对 / 总题数','正确率','用时'].forEach(v=>add(head,'span',v));
             for(const m of modules){
-                const tr=add(body,'tr','',m.major?'major':'detail');
-                [m.name,m.hits+' / '+m.total,m.rate,m.time||'—'].forEach(v=>add(tr,'td',v));
+                const row=add(report,'div','',m.major?'row major':'row detail');
+                add(row,'span',m.name);
+                add(row,'span',m.hits+' / '+m.total);
+                const rate=parseFloat(m.rate);
+                const cell=add(row,'span','',rate<60?'rate weak':'rate');
+                add(add(cell,'i'),'em').style.width=Math.min(100,rate)+'%';
+                add(cell,'b',m.rate);
+                add(row,'span',m.time||'—');
             }
         }
         function draw() {
@@ -5334,7 +5360,7 @@ const PLUGIN_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.scr
   const updateStatus = assistantSettings.querySelector('#dati-update-status');
   updateLink.href = releaseUrl;
   updateButton.onclick = () => {
-    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.27';
+    const installed = typeof GM_info !== 'undefined' ? GM_info.script.version : '0.8.28';
     updateButton.disabled = true;
     updateLink.hidden = true;
     updateStatus.textContent = '正在检查 GitHub…';
